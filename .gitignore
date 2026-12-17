@@ -1,0 +1,74 @@
+# Dependencies
+/node_modules/
+
+# Build outputs
+/dist/
+/dist-electron/
+/release/
+/release-debug/
+/release-debug-cache/
+/release-installer/
+/release-installer-unsigned/
+/outputs/
+/work/
+
+# Tool caches
+/.electron-builder-cache/
+/.electron-cache/
+/.npm-cache/
+/.vite/
+/.cache/
+
+# Logs and test artifacts
+*.log
+/coverage/
+*.tsbuildinfo
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.p12
+*.key
+
+# Runtime workspace data (defense in depth)
+/data/
+/files/
+/backups/
+/exports/
+/logs/
+/.maintenance/
+/config/settings.json
+**/workspace.json
+**/locator.json
+
+# SQLite databases and journals
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# Application backups and temporary files
+*.plwbackup
+*.tmp
+*.temp
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+# Runtime workspace data at any depth (defense in depth)
+/**/data/
+/**/files/
+/**/backups/
+/**/exports/
+/**/logs/
+/**/.maintenance
+/**/config/settings.json
