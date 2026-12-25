@@ -53,7 +53,7 @@ it('restores the filtered page and scroll while reloading changed rows', async (
   list.mockImplementation(async ({ offset }) => ({ items: [{ ...record, caseName: offset ? name : '首页' }], total: 51 }));
   render(<App />);
   await userEvent.click(screen.getByRole('button', { name: '案件' }));
-  await userEvent.type(screen.getByPlaceholderText(/搜索案件名称/), '合同{Enter}');
+  await userEvent.type(screen.getByPlaceholderText(/搜索名称 \/ 案号 \/ 法院/), '合同{Enter}');
   await userEvent.click(await screen.findByTitle('下一页'));
   const row = await screen.findByText('原记录');
   document.documentElement.scrollTop = 321;
@@ -115,8 +115,8 @@ it.each([['已归档', 'archived'], ['已删除', 'deleted'], ['当前案件', '
   list.mockResolvedValue({ items: [record], total: 1 });
   render(<App />);
   await userEvent.click(screen.getByRole('button', { name: '案件' }));
-  await userEvent.click(screen.getByRole('button', { name: label }));
-  await userEvent.type(screen.getByPlaceholderText(/搜索案件名称/), '合同{Enter}');
+  await userEvent.click(screen.getByRole('button', { name: new RegExp('^' + label) }));
+  await userEvent.type(screen.getByPlaceholderText(/搜索名称 \/ 案号 \/ 法院/), '合同{Enter}');
   await userEvent.selectOptions(screen.getAllByRole('combobox')[0], '审理中');
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ query: '合同', status: '审理中', scope }));
   await userEvent.click(screen.getByText('清空筛选'));

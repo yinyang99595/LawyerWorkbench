@@ -8,7 +8,7 @@ import {
   caseListSchema,
   caseStatusSchema,
   caseUpdateSchema,
-  type CaseClientRecord, type CaseCreateInput,
+  type CaseClientRecord, type CaseCounts, type CaseCreateInput,
   type CaseDashboard,
   type CaseInput,
   type CaseListRequest,
@@ -32,6 +32,7 @@ type CaseRow = Record<string, SqlParameter> & {
   description: string | null;
   notes: string | null;
   primary_client_id: string | null;
+  primary_client_name: string | null;
   archived_at: string | null;
   archived_from_status: string | null;
   created_at: string;
@@ -43,6 +44,8 @@ const SELECT_CASE_COLUMNS = `
   id, case_name, case_number, case_type, status, court, judge, filing_date, hearing_date,
   amount, description, notes,
   (SELECT client_id FROM case_clients WHERE case_id = cases.id AND is_primary = 1) AS primary_client_id,
+  (SELECT cl.name FROM case_clients cc INNER JOIN clients cl ON cl.id = cc.client_id
+    WHERE cc.case_id = cases.id AND cc.is_primary = 1 AND cl.deleted_at IS NULL) AS primary_client_name,
   archived_at, archived_from_status, created_at, updated_at, deleted_at
 `;
 
@@ -174,6 +177,35 @@ export class CaseService {
     return restored;
   }
 
+  /**
+   * 统计当前筛选条件下的范围与状态数量。
+   * 范围计数只应用关键词与类型,状态计数只应用关键词、类型与当前范围,
+   * 这样切换范围或状态时,药丸上的数字仍然是可以直接比较的。
+   */
+  public async count(rawRequest: CaseListRequest): Promise<CaseCounts> {
+    const request = caseListSchema.parse(rawRequest);
+    const scopeConditions = buildSharedConditions(request);
+    const statusConditions = buildListConditions({ ...request, status: undefined });
+    return this.database.read((transaction) => {
+      const scopeRows = transaction.select<{ bucket: string; total: number }>(
+        `SELECT CASE WHEN deleted_at IS NOT NULL THEN 'deleted' WHEN archived_at IS NOT NULL THEN 'archived' ELSE 'active' END AS bucket,
+                COUNT(*) AS total FROM cases ${scopeConditions.where} GROUP BY bucket`,
+        scopeConditions.parameters
+      );
+      const statusRows = transaction.select<{ status: string; total: number }>(
+        `SELECT status, COUNT(*) AS total FROM cases ${statusConditions.where} GROUP BY status`,
+        statusConditions.parameters
+      );
+      const scope: CaseCounts['scope'] = { active: 0, archived: 0, deleted: 0 };
+      for (const row of scopeRows) {
+        if (row.bucket in scope) scope[row.bucket as keyof CaseCounts['scope']] = Number(row.total);
+      }
+      const status: Record<string, number> = {};
+      for (const row of statusRows) status[row.status] = Number(row.total);
+      return { scope, status };
+    });
+  }
+
   public async list(rawRequest: CaseListRequest): Promise<CaseListResult> {
     const request = caseListSchema.parse(rawRequest);
     const { where, parameters } = buildListConditions(request);
@@ -210,12 +242,12 @@ export class CaseService {
         ORDER BY updated_at DESC LIMIT 5
       `).map(toCaseRecord);
       const deadlines = transaction.select<CaseDashboard['deadlines'][number]>(`
-        SELECT t.id, t.title, t.due_date AS dueDate, c.case_name AS caseName
+        SELECT t.id, t.title, t.due_date AS dueDate, t.case_id AS caseId, c.case_name AS caseName
         FROM tasks t LEFT JOIN cases c ON c.id=t.case_id AND c.deleted_at IS NULL
         WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.status NOT IN ('已完成','已取消','已归档')
           AND t.due_date <= ? ORDER BY t.due_date, t.id`, [localDate(7)]);
       const appointments = transaction.select<CaseDashboard['appointments'][number]>(`
-        SELECT e.id, e.title, e.start_at AS startAt, c.case_name AS caseName
+        SELECT e.id, e.title, e.start_at AS startAt, e.case_id AS caseId, c.case_name AS caseName
         FROM calendar_events e LEFT JOIN cases c ON c.id=e.case_id AND c.deleted_at IS NULL
         WHERE e.deleted_at IS NULL AND julianday(e.start_at) >= julianday(?) AND julianday(e.start_at) < julianday(?)
         ORDER BY julianday(e.start_at), e.id`, [today, tomorrow].map(day => new Date(day + 'T00:00:00').toISOString()));
@@ -287,6 +319,22 @@ function buildListConditions(request: CaseListRequest): { where: string; paramet
   return { where: `WHERE ${conditions.join(' AND ')}`, parameters };
 }
 
+/** 只应用关键词与案件类型,用于统计各范围/状态下的数量。 */
+function buildSharedConditions(request: CaseListRequest): { where: string; parameters: SqlParameter[] } {
+  const conditions: string[] = [];
+  const parameters: SqlParameter[] = [];
+  if (request.caseType) {
+    conditions.push('case_type = ?');
+    parameters.push(request.caseType);
+  }
+  if (request.query) {
+    const pattern = `%${escapeLike(request.query)}%`;
+    conditions.push("(case_name LIKE ? ESCAPE '\\' OR case_number LIKE ? ESCAPE '\\' OR court LIKE ? ESCAPE '\\')");
+    parameters.push(pattern, pattern, pattern);
+  }
+  return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', parameters };
+}
+
 function escapeLike(value: string): string {
   return value.replace(/([%_\\])/g, '\\$1');
 }
@@ -325,6 +373,7 @@ function toCaseRecord(row: CaseRow): CaseRecord {
     description: row.description,
     notes: row.notes,
     primaryClientId: row.primary_client_id,
+    primaryClientName: row.primary_client_name,
     archivedAt: row.archived_at,
     archivedFromStatus: row.archived_from_status as CaseStatus | null,
     createdAt: row.created_at,

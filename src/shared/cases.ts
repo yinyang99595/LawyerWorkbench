@@ -55,6 +55,8 @@ export type CaseListRequest = z.output<typeof caseListSchema>;
 
 export interface CaseRecord extends CaseInput {
   id: string;
+  /** 主要委托人名称;仅用于列表展示,写入时忽略。 */
+  primaryClientName?: string | null;
   archivedAt: string | null;
   archivedFromStatus: CaseStatus | null;
   createdAt: string;
@@ -67,10 +69,16 @@ export interface CaseListResult {
   total: number;
 }
 
+/** 范围与状态计数,供案件列表的筛选药丸展示真实数量。 */
+export interface CaseCounts {
+  scope: Record<'active' | 'archived' | 'deleted', number>;
+  status: Record<string, number>;
+}
+
 export interface CaseDashboard {
   today: string;
-  deadlines: Array<{ id: string; title: string; dueDate: string; caseName: string | null }>;
-  appointments: Array<{ id: string; title: string; startAt: string; caseName: string | null }>;
+  deadlines: Array<{ id: string; title: string; dueDate: string; caseId: string | null; caseName: string | null }>;
+  appointments: Array<{ id: string; title: string; startAt: string; caseId: string | null; caseName: string | null }>;
   currentCaseCount: number;
   inProgressCaseCount: number;
   upcomingHearings: CaseRecord[];

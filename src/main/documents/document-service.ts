@@ -5,9 +5,10 @@ import type { ApplicationLogger } from '../logging/logger';
 import type { FileStorageService, StoredFile } from '../storage/file-storage-service';
 import { DatabaseService, type SqlParameter } from '../database/database-connection';
 import { WorkspaceMutationCoordinator } from '../storage/workspace-mutation-coordinator';
-import { DOCUMENT_STATUSES, documentCreateSchema, documentIdSchema, documentListSchema, documentUpdateSchema, type DocumentCreateInput, type DocumentInput, type DocumentListRequest, type DocumentListResult, type DocumentRecord, type DocumentUpdateInput, type SelectedDocumentFile } from '../../shared/documents';
+import { DOCUMENT_STATUSES, documentCreateSchema, documentIdSchema, documentListSchema, documentUpdateSchema, type DocumentContent, type DocumentCreateInput, type DocumentInput, type DocumentListRequest, type DocumentListResult, type DocumentRecord, type DocumentUpdateInput, type SelectedDocumentFile } from '../../shared/documents';
 
 const allowedExtensions = new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.jpg', '.jpeg', '.png']);
+const READABLE_CONTENT_LIMIT = 2 * 1024 * 1024;
 const mimeByExtension: Record<string, string> = { '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.ppt': 'application/vnd.ms-powerpoint', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', '.txt': 'text/plain', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' };
 type PendingUpload = SelectedDocumentFile & { sourcePath: string; expiresAt: number };
 type DocumentRow = Record<string, SqlParameter> & { id: string; case_id: string; title: string; document_type: string; document_date: string | null; status: string; description: string | null; notes: string | null; storage_key: string; original_file_name: string; mime_type: string | null; file_size: number; sha256: string; archived_at: string | null; created_at: string; updated_at: string; deleted_at: string | null; case_name: string; };
@@ -57,6 +58,23 @@ export class DocumentService {
     const document = await this.requireDocument(documentIdSchema.parse(raw).id);
     if (document.deletedAt) throw new Error('已删除文书不能打开。');
     return fileCopy(this.files, document, exporting);
+  }
+
+  /** 只读文本内容,仅供应用内专注阅读:限定 .txt、大小上限,并复核存储完整性。 */
+  public async readContent(raw: { id: string }): Promise<DocumentContent> {
+    const document = await this.requireDocument(documentIdSchema.parse(raw).id);
+    if (document.deletedAt) throw new Error('已删除文书不能阅读。');
+    if (extname(document.originalFileName).toLowerCase() !== '.txt') throw new Error('该文件类型不支持应用内阅读，请打开只读副本。');
+    if (document.fileSize > READABLE_CONTENT_LIMIT) throw new Error('文件过大，无法在应用内加载，请打开只读副本。');
+    let buffer: Buffer;
+    try {
+      buffer = await this.files.read(document.storageKey);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('原文件缺失，请检查存储或从备份恢复。');
+      throw new Error('无法读取文件，请检查文件是否被占用。');
+    }
+    if (buffer.length !== document.fileSize) throw new Error('文件完整性校验失败，请核对备份。');
+    return { content: buffer.toString('utf8').replace(/^\uFEFF/, ''), mimeType: 'text/plain', fileSize: document.fileSize };
   }
 
   public async selectMany() {

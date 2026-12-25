@@ -1,11 +1,12 @@
 export const APPLICATION_NAME = '个人律师工作台';
 
-import type { CaseClientRecord, CaseCreateInput, CaseDashboard, CaseListRequest, CaseListResult, CaseRecord, CaseStatus, CaseUpdateInput } from './cases';
+import type { CaseClientRecord, CaseCounts, CaseCreateInput, CaseDashboard, CaseListRequest, CaseListResult, CaseRecord, CaseStatus, CaseUpdateInput } from './cases';
 import type { ClientCaseRecord, ClientCreateInput, ClientDashboard, ClientListRequest, ClientListResult, ClientRecord, ClientUpdateInput } from './clients';
-import type { DocumentCreateInput, DocumentListRequest, DocumentListResult, DocumentRecord, DocumentUpdateInput, SelectedDocumentFile } from './documents';
+import type { DocumentContent, DocumentCreateInput, DocumentListRequest, DocumentListResult, DocumentRecord, DocumentUpdateInput, SelectedDocumentFile } from './documents';
 import type { EvidenceInput, EvidenceRecord, IssueEvidenceRecord, IssueInput, IssueRecord } from './evidence';
 import type { AppConfiguration, BackupSummary, SettingsUpdateInput } from './settings';
 import type { CalendarEventCreateInput, CalendarEventRecord, CalendarEventUpdateInput, TaskCreateInput, TaskListRequest, TaskListResult, TaskRecord, TaskUpdateInput } from './tasks';
+import type { UiPreferences, UiPreferencesPatch } from './ui-preferences';
 
 export interface StartupState {
   applicationName: string;
@@ -34,6 +35,7 @@ export interface CaseApi {
   restore(id: string): Promise<CaseRecord>;
   getDashboard(): Promise<CaseDashboard>;
   getClients(id: string): Promise<CaseClientRecord[]>;
+  count(request: CaseListRequest): Promise<CaseCounts>;
 }
 
 export interface ClientApi {
@@ -52,6 +54,7 @@ export interface DocumentApi {
   selectMany(): Promise<SelectedDocumentFile[]>;
   exportCopy(id: string): Promise<boolean>;
   drop(files: File[]): Promise<SelectedDocumentFile[]>;
+  readContent(id: string): Promise<DocumentContent>;
   selectFile(): Promise<SelectedDocumentFile | null>; list(request: DocumentListRequest): Promise<DocumentListResult>; get(id: string): Promise<DocumentRecord | null>; create(input: DocumentCreateInput): Promise<DocumentRecord>; update(input: DocumentUpdateInput): Promise<DocumentRecord>; archive(id: string): Promise<DocumentRecord>; unarchive(id: string): Promise<DocumentRecord>; remove(id: string): Promise<void>; restore(id: string): Promise<DocumentRecord>; open(id: string): Promise<void>; }
 export interface EvidenceApi { create(input: EvidenceInput): Promise<EvidenceRecord>; list(request: unknown): Promise<unknown>; update(input: unknown):Promise<EvidenceRecord|null>; remove(id:string):Promise<void>; restore(id:string):Promise<EvidenceRecord|null>; archive(id:string):Promise<EvidenceRecord|null>; unarchive(id:string):Promise<EvidenceRecord|null>; createIssue(input:IssueInput):Promise<IssueRecord>; updateIssue(input:unknown):Promise<IssueRecord|null>; listIssues(request:unknown):Promise<unknown>; removeIssue(id:string):Promise<void>; restoreIssue(id:string):Promise<IssueRecord|null>; archiveIssue(id:string):Promise<IssueRecord|null>; unarchiveIssue(id:string):Promise<IssueRecord|null>; link(input:unknown):Promise<void>; updateLink(input:unknown):Promise<void>; matrix(caseId:string):Promise<IssueEvidenceRecord[]>; removeLink(issueId:string,evidenceId:string):Promise<void>; searchGlobal(query:string,limit:number):Promise<unknown>; }
 export interface EvidenceFileApi {
@@ -71,6 +74,11 @@ export interface SettingsApi {
 export interface TasksApi { list(request: TaskListRequest): Promise<TaskListResult>; get(id: string): Promise<TaskRecord | null>; create(input: TaskCreateInput): Promise<TaskRecord>; update(input: TaskUpdateInput): Promise<TaskRecord>; setStatus(id: string, status: TaskRecord['status']): Promise<TaskRecord>; archive(id: string): Promise<TaskRecord>; unarchive(id: string): Promise<TaskRecord>; remove(id: string): Promise<void>; restore(id: string): Promise<TaskRecord>; }
 export interface CalendarApi { search(query: string): Promise<CalendarEventRecord[]>; list(range: { from: string; to: string }): Promise<CalendarEventRecord[]>; create(input: CalendarEventCreateInput): Promise<CalendarEventRecord>; update(input: CalendarEventUpdateInput): Promise<CalendarEventRecord>; remove(id: string): Promise<void>; }
 
+export interface UiPrefsApi {
+  get(): Promise<UiPreferences>;
+  update(patch: UiPreferencesPatch): Promise<UiPreferences>;
+}
+
 export interface WorkbenchApi {
   system: SystemApi;
   cases: CaseApi;
@@ -82,6 +90,7 @@ export interface WorkbenchApi {
   settings: SettingsApi;
   tasks: TasksApi;
   calendar: CalendarApi;
+  uiPrefs: UiPrefsApi;
 }
 
 declare global {

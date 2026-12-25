@@ -6,7 +6,7 @@ export default defineConfig({
     jsxImportSource: 'react'
   },
   test: {
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     environment: 'node',
     coverage: { enabled: false }
   }

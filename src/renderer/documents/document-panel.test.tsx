@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DocumentPanel } from './document-panel';
 
-const documents = { list: vi.fn(), selectFile: vi.fn(), create: vi.fn(), open: vi.fn(), archive: vi.fn(), unarchive: vi.fn(), remove: vi.fn() };
+const documents = { list: vi.fn(), selectFile: vi.fn(), create: vi.fn(), open: vi.fn(), archive: vi.fn(), unarchive: vi.fn(), remove: vi.fn(), readContent: vi.fn() };
 const record = { id: 'd5779f80-8870-4471-a658-b3f7bbcf1fe2', caseId: 'c1', caseName: '合同纠纷', title: '起诉状', documentType: '起诉状', documentDate: null, status: '草稿', description: null, notes: null, storageKey: 'objects/aa/80af49dc-6c14-4913-aa5a-d12561e716ca', originalFileName: '起诉状.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', fileSize: 1024, sha256: 'a'.repeat(64), archivedAt: null, createdAt: '2026-11-17T00:00:00.000Z', updatedAt: '2026-11-17T00:00:00.000Z', deletedAt: null };
 
 beforeEach(() => { vi.clearAllMocks(); documents.list.mockResolvedValue({ items: [record], total: 1 }); documents.remove.mockResolvedValue(undefined); Object.defineProperty(window, 'lawyerWorkbench', { configurable: true, value: { documents } }); });
@@ -51,4 +51,21 @@ it('does not repeat a successful document write when its list refresh fails', as
   await userEvent.click(screen.getByRole('button', { name: '重新加载' }));
   expect(documents.create).toHaveBeenCalledOnce();
   expect(await screen.findByText('文书已保存。')).toBeTruthy();
+});
+
+it('offers in-app focused reading for plain-text documents only', async () => {
+  const txtRecord = { ...record, id: 'd5779f80-8870-4471-a658-b3f7bbcf1fe3', title: '庭审笔记', originalFileName: '庭审笔记.txt', mimeType: 'text/plain' };
+  documents.list.mockResolvedValue({ items: [txtRecord], total: 1 });
+  documents.readContent.mockResolvedValue({ content: '庭审内容', mimeType: 'text/plain', fileSize: 10 });
+  render(<DocumentPanel caseId="c1" />);
+  await userEvent.click(await screen.findByRole('button', { name: '专注阅读：庭审笔记' }));
+  expect(await screen.findByRole('dialog', { name: /专注阅读：庭审笔记/ })).toBeTruthy();
+  expect(await screen.findByText(/庭审内容/)).toBeTruthy();
+  expect(documents.readContent).toHaveBeenCalledWith(txtRecord.id);
+
+  cleanup();
+  documents.list.mockResolvedValue({ items: [record], total: 1 });
+  render(<DocumentPanel caseId="c1" />);
+  await screen.findByText('起诉状');
+  expect(screen.queryByRole('button', { name: /专注阅读/ })).toBeNull();
 });

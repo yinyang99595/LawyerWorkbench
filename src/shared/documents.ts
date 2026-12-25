@@ -16,3 +16,4 @@ export type DocumentInput = z.output<typeof documentInputSchema>; export type Do
 export interface DocumentRecord extends DocumentInput { id: string; storageKey: string; originalFileName: string; mimeType: string | null; fileSize: number; sha256: string; archivedAt: string | null; createdAt: string; updatedAt: string; deletedAt: string | null; caseName: string; }
 export interface DocumentListResult { items: DocumentRecord[]; total: number; }
 export interface SelectedDocumentFile { uploadToken: string; originalFileName: string; mimeType: string | null; fileSize: number; }
+export interface DocumentContent { content: string; mimeType: string; fileSize: number; }

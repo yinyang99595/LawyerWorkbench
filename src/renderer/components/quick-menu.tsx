@@ -15,7 +15,7 @@ export function QuickMenu({ create }: { create(action: QuickAction): void }) {
   return <div ref={root} className="quick-menu" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <button data-quick-menu type="button" aria-expanded={open} className="primary-button" onClick={() => setOpen(!open)}>＋ 快速新建</button>
+    <button data-quick-menu type="button" aria-expanded={open} className="quick-menu-trigger" onClick={() => setOpen(!open)}>＋ 快速新建</button>
     {open && <div className="quick-options">{actions.map(action =>
       <button className="dashboard-case-row" type="button" key={action} onClick={() => {
         setOpen(false); create(action);

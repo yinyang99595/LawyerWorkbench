@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
+import { toActionableMessage } from '../../shared/errors';
 
 type FeedbackKind = 'success' | 'error' | 'warning';
 
@@ -100,10 +101,10 @@ export function useAsyncAction(): {
           onRetry: () => { void refreshOnly(options); }
         });
       }
-    } catch {
+    } catch (error) {
       setFeedback({
         kind: 'error',
-        message: options.failureMessage,
+        message: toActionableMessage(error, options.failureMessage),
         retryLabel: '重试',
         onRetry: () => { void run(options); }
       });

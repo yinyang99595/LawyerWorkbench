@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { APPLICATION_VERSION } from '../../shared/application-identity';
 import { DatabaseConnection } from '../database/database-connection';
 import { LocalFileStorageService } from './file-storage-service';
 import { BackupService } from './backup-service';
@@ -35,7 +36,7 @@ describe('BackupService', () => {
     const backups = new BackupService(root, database, undefined, gate, { files });
 
     const backup = await backups.createBackup();
-    expect(backup.manifest).toMatchObject({ backupFormatVersion: 2, workspaceLayoutVersion: 1, schemaVersion: 8, workspaceId: expect.any(String), backupId: expect.any(String), applicationVersion: '0.1.2' });
+    expect(backup.manifest).toMatchObject({ backupFormatVersion: 2, workspaceLayoutVersion: 1, schemaVersion: 8, workspaceId: expect.any(String), backupId: expect.any(String), applicationVersion: APPLICATION_VERSION });
     expect((await backups.verifyBackup(backup.backupPath)).manifest.entries).toHaveLength(2);
     await database.transaction((transaction) => transaction.run('INSERT INTO restore_test (value) VALUES (?)', ['after-backup']));
     await files.delete(stored.storageKey);

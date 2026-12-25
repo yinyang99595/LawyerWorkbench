@@ -1,11 +1,21 @@
+﻿param(
+  [string]$ReleaseRoot = '',
+  [string]$OutputPath = ''
+)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'release-routing.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repo
 $manifest = Get-Content -LiteralPath package.json -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $manifest.version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected version' }
 if (!(Select-String -LiteralPath src/shared/application-identity.ts -SimpleMatch "APPLICATION_VERSION = '$version'")) { throw 'Application version mismatch' }
-$dest = Join-Path (Split-Path -Parent $repo) "LawyerWorkbench-Releases\$version"
+# 发布路由:默认解析到 Git 主工作树同级目录;嵌套/外部 worktree 同样得到预期位置。
+$plan = Get-PlwReleasePlan -RepoRoot $repo -Version $version -ExplicitRoot $ReleaseRoot -ExplicitOutput $OutputPath
+Assert-PlwReleaseRouting -Plan $plan
+$dest = $plan.releaseDir
+Write-Host "Release root: $($plan.releaseRoot)"
+Write-Host "Target: $($plan.outputPath)"
 $stage = Join-Path $repo ('release\plw-pack-' + [guid]::NewGuid())
 function Assert-ReleaseLocation([string]$path) {
   $item = Get-Item -LiteralPath $path
@@ -20,9 +30,14 @@ if (!(Test-Path $base)) { New-Item -ItemType Directory -Path $base | Out-Null }
 Assert-ReleaseLocation $base
 if (!(Test-Path $dest)) { New-Item -ItemType Directory -Path $dest | Out-Null }
 Assert-ReleaseLocation $dest
-$filename = "LawyerWorkbench-Setup-$version.exe"
-$out = Join-Path $dest $filename
+$filename = $plan.fileName
+$out = $plan.outputPath
+# 实际输出位置的父目录也要做安全断言(显式 OutputPath 时可能与 $dest 不同)
+$outDir = Split-Path -Parent $out
+if (-not (Test-Path -LiteralPath $outDir)) { throw "Output directory does not exist: $outDir" }
+Assert-ReleaseLocation $outDir
 if (Test-Path $out) { throw "Existing release will not be overwritten: $out" }
+if (Test-Path "$out.sha256") { throw "Existing checksum file will not be overwritten: $out.sha256" }
 New-Item -ItemType Directory -Path $stage | Out-Null
 
 $env:ELECTRON_CACHE = Join-Path $repo '.electron-cache'
@@ -42,6 +57,16 @@ try {
 Assert-ReleaseLocation $out
 $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash
 if ($hash -ne (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash -or (Get-Item -LiteralPath $out).VersionInfo.ProductVersion -ne $version) { throw 'Release verification failed' }
-Set-Content -LiteralPath "$out.sha256" -Value "$hash  $filename" -Encoding UTF8
+# 校验文件同样不允许覆盖已存在的同名文件
+$shaPath = "$out.sha256"
+$shaContent = "$hash  $filename`r`n"
+$shaEncoding = New-Object System.Text.UTF8Encoding($true)
+$shaFile = [IO.File]::Open($shaPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+try {
+  $preamble = $shaEncoding.GetPreamble()
+  $shaFile.Write($preamble, 0, $preamble.Length)
+  $shaBytes = $shaEncoding.GetBytes($shaContent)
+  $shaFile.Write($shaBytes, 0, $shaBytes.Length)
+  $shaFile.Flush($true)
+} finally { $shaFile.Dispose() }
 Write-Host "$out $hash"
-

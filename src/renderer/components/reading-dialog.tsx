@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { APPLICATION_VERSION } from '../../shared/application-identity';
+import { useFocusRestoreOnClose } from './use-focus-restore';
 
 export function ReadingDialog({ kind, close }: { kind: 'greeting' | 'notice'; close(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const greeting = kind === 'greeting';
+  useFocusRestoreOnClose();
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();

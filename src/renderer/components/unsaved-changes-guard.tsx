@@ -1,6 +1,8 @@
 /* eslint-disable react-refresh/only-export-components */
 import { type ReactElement, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useFocusRestoreOnClose } from './use-focus-restore';
+import { useModalFocusTrap } from './use-modal-focus-trap';
 import type { WindowCloseState } from '../../shared/contracts';
 
 interface RegistrationState {
@@ -19,6 +21,9 @@ interface UnsavedChangesContextValue {
   register(registration: Registration): () => void;
   requestNavigation(navigate: () => void): void;
   notify(): void;
+  /** 当前处于"待修改"或"保存中"的登记项数量,用于顶栏展示真实本地状态。 */
+  dirtyCount: number;
+  savingCount: number;
 }
 
 interface DirtyRegistrationOptions {
@@ -32,7 +37,9 @@ interface DirtyRegistrationOptions {
 const UnsavedChangesContext = createContext<UnsavedChangesContextValue>({
   register: () => () => undefined,
   requestNavigation: (navigate) => navigate(),
-  notify: () => undefined
+  notify: () => undefined,
+  dirtyCount: 0,
+  savingCount: 0
 });
 
 function serialize(value: unknown): string {
@@ -81,11 +88,19 @@ export function UnsavedChangesProvider({ children }: { children: ReactElement })
     return system.onCloseRequested((request) => system.respondToClose(request.requestId, closeState()));
   }, [closeState]);
 
-  return <UnsavedChangesContext.Provider value={{ register, requestNavigation, notify }}>{children}<UnsavedChangesConfirmation open={Boolean(pendingNavigation)} saving={saving} onContinue={continueEditing} onDiscard={discardAndNavigate} /></UnsavedChangesContext.Provider>;
+  const dirtyCount = dirtyStates().filter((state) => state.dirty).length;
+  const savingCount = dirtyStates().filter((state) => state.saving).length;
+  return <UnsavedChangesContext.Provider value={{ register, requestNavigation, notify, dirtyCount, savingCount }}>{children}<UnsavedChangesConfirmation open={Boolean(pendingNavigation)} saving={saving} onContinue={continueEditing} onDiscard={discardAndNavigate} /></UnsavedChangesContext.Provider>;
 }
 
 export function useUnsavedChangesNavigation(): UnsavedChangesContextValue {
   return useContext(UnsavedChangesContext);
+}
+
+/** 只读订阅本地未保存状态,用于顶栏状态指示。 */
+export function useUnsavedChangesStatus(): { dirtyCount: number; savingCount: number } {
+  const { dirtyCount, savingCount } = useContext(UnsavedChangesContext);
+  return { dirtyCount, savingCount };
 }
 
 export function useDirtySnapshot<T>(value: T): { dirty: boolean; markClean(next: T): void; restoreBaseline(): T } {
@@ -109,6 +124,9 @@ export function useDirtyRegistration({ id, dirty, saving, getSaving, onDiscard }
 }
 
 function UnsavedChangesConfirmation({ open, saving, onContinue, onDiscard }: { open: boolean; saving: boolean; onContinue(): void; onDiscard(): void }): ReactElement | null {
+  useFocusRestoreOnClose(open);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocusTrap(dialogRef, open);
   if (!open) return null;
-  return <div className="unsaved-changes-backdrop" role="presentation"><section className="unsaved-changes-dialog" role="dialog" aria-modal="true" aria-labelledby="unsaved-changes-title"><div className="unsaved-changes-heading"><AlertTriangle size={20} aria-hidden="true" /><div><h2 id="unsaved-changes-title">未保存的修改</h2><p>当前内容尚未保存，离开后这些修改将会丢失。</p></div></div>{saving && <p className="unsaved-changes-saving">正在保存，保存完成前不能放弃修改。</p>}<div className="unsaved-changes-actions"><button type="button" className="secondary-button" data-continue onClick={onContinue}>继续编辑</button><button type="button" className="danger-button" disabled={saving} onClick={onDiscard}>放弃修改</button></div></section></div>;
+  return <div className="unsaved-changes-backdrop" role="presentation"><section className="unsaved-changes-dialog" role="dialog" aria-modal="true" aria-labelledby="unsaved-changes-title" ref={dialogRef} tabIndex={-1}><div className="unsaved-changes-heading"><AlertTriangle size={20} aria-hidden="true" /><div><h2 id="unsaved-changes-title">未保存的修改</h2><p>当前内容尚未保存，离开后这些修改将会丢失。</p></div></div>{saving && <p className="unsaved-changes-saving">正在保存,保存完成前不能放弃修改。</p>}<div className="unsaved-changes-actions"><button type="button" className="secondary-button" data-continue onClick={onContinue}>继续编辑</button><button type="button" className="danger-button" disabled={saving} onClick={onDiscard}>放弃修改</button></div></section></div>;
 }

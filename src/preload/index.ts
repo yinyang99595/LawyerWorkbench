@@ -13,6 +13,7 @@ const api: WorkbenchApi = {
   },
   cases: {
     list: (request) => ipcRenderer.invoke('cases:list', request),
+    count: (request) => ipcRenderer.invoke('cases:count', request),
     get: (id) => ipcRenderer.invoke('cases:get', { id }),
     create: (input) => ipcRenderer.invoke('cases:create', input),
     update: (input) => ipcRenderer.invoke('cases:update', input),
@@ -40,6 +41,7 @@ const api: WorkbenchApi = {
     selectMany: () => ipcRenderer.invoke('documents:select-many', undefined),
     exportCopy: id => ipcRenderer.invoke('documents:export-copy', { id }),
     drop: files => ipcRenderer.invoke('files:drop', { kind: 'document', paths: files.map(file => webUtils.getPathForFile(file)) }),
+    readContent: id => ipcRenderer.invoke('documents:read-content', { id }),
     selectFile: () => ipcRenderer.invoke('documents:select-file', undefined), list: (request) => ipcRenderer.invoke('documents:list', request), get: (id) => ipcRenderer.invoke('documents:get', { id }), create: (input) => ipcRenderer.invoke('documents:create', input), update: (input) => ipcRenderer.invoke('documents:update', input), archive: (id) => ipcRenderer.invoke('documents:archive', { id }), unarchive: (id) => ipcRenderer.invoke('documents:unarchive', { id }), remove: (id) => ipcRenderer.invoke('documents:remove', { id }), restore: (id) => ipcRenderer.invoke('documents:restore', { id }), open: (id) => ipcRenderer.invoke('documents:open', { id })
   },
   evidence: {
@@ -83,6 +85,10 @@ const api: WorkbenchApi = {
     create: (input) => ipcRenderer.invoke('calendar:create', input),
     update: (input) => ipcRenderer.invoke('calendar:update', input),
     remove: (id) => ipcRenderer.invoke('calendar:remove', { id })
+  },
+  uiPrefs: {
+    get: () => ipcRenderer.invoke('ui-prefs:get', undefined),
+    update: (patch) => ipcRenderer.invoke('ui-prefs:update', patch)
   }
 };
 

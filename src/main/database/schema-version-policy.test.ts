@@ -51,7 +51,7 @@ describe('SchemaVersionPolicy', () => {
 
     await expect(new SchemaVersionPolicy().inspect(path, { ...identity(), workspaceLayoutVersion: 2 }))
       .rejects.toThrow('布局版本');
-    await expect(new SchemaVersionPolicy().inspect(path, { ...identity(), minimumReaderVersion: '0.2.0' }))
+    await expect(new SchemaVersionPolicy().inspect(path, { ...identity(), minimumReaderVersion: '99.0.0' }))
       .rejects.toThrow('最低读取版本');
   });
 

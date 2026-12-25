@@ -13,13 +13,15 @@ import type { EvidenceFileService } from '../evidence/evidence-file-service';
 import { releasesPage, UpdateChecker } from '../updates';
 import { APPLICATION_VERSION } from '../../shared/application-identity';
 import { visitSchema, type ActivityStore } from '../storage/activity-store';
+import { uiPreferencesPatchSchema } from '../../shared/ui-preferences';
+import type { UiPreferencesStore } from '../storage/ui-preferences-store';
 import { settingsUpdateSchema, type AppConfiguration, type BackupSummary } from '../../shared/settings';
 import { calendarEventCreateSchema, calendarEventIdSchema, calendarEventUpdateSchema, calendarListSchema, taskCreateSchema, taskIdSchema, taskListSchema, taskStatusSchema, taskUpdateSchema } from '../../shared/tasks';
 import type { TaskCalendarService } from '../tasks/task-calendar-service';
 
 const noPayload = z.undefined();
 
-export function registerIpcHandlers(services: { getStartupState: () => StartupState; cases: CaseService; clients: ClientService; documents: DocumentService; evidence: EvidenceIssueService; evidenceFiles: EvidenceFileService; settings: { activity: ActivityStore; get(): Promise<AppConfiguration>; update(input: z.infer<typeof settingsUpdateSchema>): Promise<AppConfiguration>; createBackup(): Promise<BackupSummary>; restoreBackup(): Promise<boolean>; }; tasks: TaskCalendarService }): void {
+export function registerIpcHandlers(services: { getStartupState: () => StartupState; cases: CaseService; clients: ClientService; documents: DocumentService; evidence: EvidenceIssueService; evidenceFiles: EvidenceFileService; settings: { activity: ActivityStore; get(): Promise<AppConfiguration>; update(input: z.infer<typeof settingsUpdateSchema>): Promise<AppConfiguration>; createBackup(): Promise<BackupSummary>; restoreBackup(): Promise<boolean>; }; tasks: TaskCalendarService; uiPrefs: UiPreferencesStore }): void {
   ipcMain.handle('system:get-startup-state', (event, payload: unknown) => {
     assertAllowedSender(event.senderFrame?.url);
     noPayload.parse(payload);
@@ -28,6 +30,10 @@ export function registerIpcHandlers(services: { getStartupState: () => StartupSt
   ipcMain.handle('cases:list', (event, payload: unknown) => {
     assertAllowedSender(event.senderFrame?.url);
     return services.cases.list(caseListSchema.parse(payload));
+  });
+  ipcMain.handle('cases:count', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    return services.cases.count(caseListSchema.parse(payload));
   });
   ipcMain.handle('cases:get', (event, payload: unknown) => {
     assertAllowedSender(event.senderFrame?.url);
@@ -109,6 +115,7 @@ export function registerIpcHandlers(services: { getStartupState: () => StartupSt
   ipcMain.handle('documents:remove', async (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); await services.documents.remove(documentIdSchema.parse(payload)); });
   ipcMain.handle('documents:restore', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.documents.restore(documentIdSchema.parse(payload)); });
   ipcMain.handle('documents:open', async (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); await services.documents.open(documentIdSchema.parse(payload)); });
+  ipcMain.handle('documents:read-content', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.documents.readContent(documentIdSchema.parse(payload)); });
   ipcMain.handle('evidence:create', (e,p)=>{assertAllowedSender(e.senderFrame?.url);return services.evidence.createEvidence(evidenceInputSchema.parse(p));});
   ipcMain.handle('evidence:update', (e,p)=>{assertAllowedSender(e.senderFrame?.url);return services.evidence.updateEvidence(p);});
   ipcMain.handle('evidence:list', (e,p)=>{assertAllowedSender(e.senderFrame?.url);return services.evidence.listEvidence(evidenceListSchema.parse(p));});
@@ -176,6 +183,8 @@ export function registerIpcHandlers(services: { getStartupState: () => StartupSt
     return services.settings.restoreBackup();
   });
   ipcMain.handle('settings:create-backup', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); noPayload.parse(payload); return services.settings.createBackup(); });
+  ipcMain.handle('ui-prefs:get', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); noPayload.parse(payload); return services.uiPrefs.get(); });
+  ipcMain.handle('ui-prefs:update', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.uiPrefs.update(uiPreferencesPatchSchema.parse(payload)); });
   ipcMain.handle('tasks:list', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.listTasks(taskListSchema.parse(payload)); });
   ipcMain.handle('tasks:get', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.getTask(taskIdSchema.parse(payload)); });
   ipcMain.handle('tasks:create', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.createTask(taskCreateSchema.parse(payload)); });

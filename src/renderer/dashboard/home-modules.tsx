@@ -1,0 +1,203 @@
+import { type ReactElement } from 'react';
+import { BriefcaseBusiness, Clock, FolderOpen, Target, Users } from 'lucide-react';
+import type { CaseDashboard, CaseRecord } from '../../shared/cases';
+import type { ClientDashboard } from '../../shared/clients';
+import type { DocumentRecord } from '../../shared/documents';
+import { actions, type QuickAction, type Visit } from '../components/quick-actions';
+import type { CaseDetailTab } from '../cases/case-detail';
+
+export interface EvidenceDashboardData {
+  evidenceCount: number; pendingEvidenceCount: number; issueCount: number; unresolvedIssueCount: number;
+  recentEvidence: Array<{ id: string; case_id: string; case_name: string; title: string }>;
+  recentIssues: Array<{ id: string; case_id: string; case_name: string; title: string }>;
+}
+
+export interface HomeData {
+  dashboard?: CaseDashboard;
+  clientDashboard?: ClientDashboard;
+  evidenceDashboard?: EvidenceDashboardData;
+  recentDocuments?: DocumentRecord[];
+  visits?: Array<Visit & { name: string }>;
+}
+
+export interface HomeHandlers {
+  create(action: QuickAction): void;
+  openVisit(visit: Visit): void;
+  openSchedule(id: string, startAt?: string): void;
+  onOpen(record: CaseRecord): void;
+  onBrowse(): void;
+  onBrowseClients(): void;
+  onOpenClient(id: string): void;
+  openCaseTarget(caseId: string, tab: CaseDetailTab, targetId?: string): void;
+  completeTask(deadline: CaseDashboard['deadlines'][number]): void;
+  /** 跳转到任务与日历,用于期限类 KPI 磁贴。 */
+  onOpenTasks?(): void;
+}
+
+type ModuleProps = { data: HomeData; handlers: HomeHandlers; busyTask?: string };
+
+const formatDateTime = (value: string): string => value.replace('T', ' ').slice(0, 16);
+
+function TaskRow({ task, today, handlers, busyTask }: { task: CaseDashboard['deadlines'][number]; today: string; handlers: HomeHandlers; busyTask?: string }): ReactElement {
+  const late = task.dueDate < today;
+  return <div className="work-row">
+    <input type="checkbox" checked={false} disabled={Boolean(busyTask)} aria-label={'完成' + task.title} onChange={() => handlers.completeTask(task)} />
+    <button className="dashboard-case-row" onClick={() => { if (task.caseId) handlers.openCaseTarget(task.caseId, 'tasks', task.id); else handlers.openSchedule(task.id); }}>
+      <span><strong>{task.title}</strong><small>{task.caseName ?? '未关联案件'}</small></span>
+      <time className={late ? 'late' : 'soon'}>{task.dueDate}</time>
+    </button>
+  </div>;
+}
+
+/**
+ * 首屏固定的 4 枚紧凑 KPI 磁贴(方案 D)。
+ * 今日期限磁贴在确有到期事项时才使用警示样式,避免"0 也报警"的噪音。
+ */
+export function HomeKpiTiles({ data, handlers }: ModuleProps): ReactElement {
+  const dashboard = data.dashboard;
+  const clients = data.clientDashboard;
+  const today = dashboard?.today ?? '';
+  const deadlines = dashboard?.deadlines ?? [];
+  const todayCount = deadlines.filter((task) => task.dueDate === today).length;
+  const overdue = deadlines.filter((task) => task.dueDate < today).length;
+  const upcoming = deadlines.filter((task) => task.dueDate > today).length;
+  const earliest = deadlines.filter((task) => task.dueDate === today)[0];
+  const nextDue = deadlines.filter((task) => task.dueDate > today)[0];
+  const recentClientCount = clients?.recentUpdatedClients?.length ?? 0;
+  const openTasks = handlers.onOpenTasks ?? handlers.onBrowse;
+  return <div className="kpi-row">
+    <button type="button" className="kpi-tile" onClick={handlers.onBrowse}>
+      <span className="kpi-label"><BriefcaseBusiness size={14} aria-hidden="true" /> 在办案件</span>
+      <span className="kpi-value">{dashboard?.currentCaseCount ?? 0}</span>
+      <span className="kpi-sub">进行中 {dashboard?.inProgressCaseCount ?? 0} 件</span>
+    </button>
+    <button type="button" className={todayCount > 0 ? 'kpi-tile hot' : overdue > 0 ? 'kpi-tile alert' : 'kpi-tile'} onClick={openTasks}>
+      <span className="kpi-label"><Clock size={14} aria-hidden="true" /> 今日期限{overdue > 0 && <em className="kpi-flag">逾期 {overdue}</em>}</span>
+      <span className="kpi-value">{todayCount}</span>
+      <span className="kpi-sub">{todayCount > 0 ? '最早 ' + (earliest?.dueDate ?? '') : '今日暂无到期期限'}</span>
+    </button>
+    <button type="button" className="kpi-tile" onClick={openTasks}>
+      <span className="kpi-label"><Target size={14} aria-hidden="true" /> 7 天内到期</span>
+      <span className="kpi-value">{upcoming}</span>
+      <span className="kpi-sub">{upcoming > 0 ? '最近 ' + (nextDue?.dueDate ?? '') : '近七天无到期事项'}</span>
+    </button>
+    <button type="button" className="kpi-tile" onClick={handlers.onBrowseClients}>
+      <span className="kpi-label"><Users size={14} aria-hidden="true" /> 客户总数</span>
+      <span className="kpi-value">{clients?.totalClientCount ?? 0}</span>
+      <span className="kpi-sub">{recentClientCount > 0 ? '近期更新 ' + recentClientCount + ' 位' : '暂无近期更新'}</span>
+    </button>
+  </div>;
+}
+
+export function TimelineModule({ data, handlers, busyTask }: ModuleProps): ReactElement {
+  const dashboard = data.dashboard;
+  if (!dashboard) return <p className="table-message">正在加载今日安排...</p>;
+  const todayTasks = dashboard.deadlines.filter(task => task.dueDate === dashboard.today);
+  const appointments = dashboard.appointments ?? [];
+  return <>
+    {!todayTasks.length && !appointments.length && <p className="subtle-empty">今天暂无日程或截止事项。</p>}
+    {todayTasks.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTask={busyTask} />)}
+    {appointments.map(event => <button className="dashboard-case-row" key={event.id} onClick={() => handlers.openSchedule(event.id, event.startAt)}>
+      <span>{event.title}<small>{event.caseName ?? '未关联案件'}</small></span>{new Date(event.startAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+    </button>)}
+  </>;
+}
+
+export function DeadlinesModule({ data, handlers, busyTask }: ModuleProps): ReactElement {
+  const dashboard = data.dashboard;
+  if (!dashboard) return <p className="table-message">正在加载到期事项...</p>;
+  const overdue = dashboard.deadlines.filter(task => task.dueDate < dashboard.today);
+  const soon = dashboard.deadlines.filter(task => task.dueDate > dashboard.today);
+  const todayCount = dashboard.deadlines.filter(task => task.dueDate === dashboard.today).length;
+  return <>
+    <div className="deadline-summary">
+      <span>今日待办 <strong>{todayCount}</strong></span>
+      <span className="late">已逾期 <strong>{overdue.length}</strong></span>
+      <span className="soon">临近截止 · 7 天 <strong>{soon.length}</strong></span>
+      <span>近期庭审 · 30 天 <strong>{dashboard.upcomingHearings.length}</strong></span>
+    </div>
+    {overdue.length > 0 && <><h3 className="late">已逾期</h3>{overdue.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTask={busyTask} />)}</>}
+    {soon.length > 0 && <><h3 className="soon">临近截止</h3>{soon.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTask={busyTask} />)}</>}
+    {!overdue.length && !soon.length && todayCount === 0 && <p className="subtle-empty">近七天暂无到期事项。</p>}
+  </>;
+}
+
+export function RecentVisitsModule({ data, handlers }: ModuleProps): ReactElement {
+  const visits = data.visits ?? [];
+  if (!visits.length) return <p className="subtle-empty">暂无最近访问记录。打开的案件会出现在这里,便于回到上次进度。</p>;
+  return <div className="dashboard-case-list">{visits.map(visit =>
+    <button className="dashboard-case-row" key={visit.type + visit.id} onClick={() => handlers.openVisit(visit)}>
+      {visit.name}<small>{visit.type}</small>
+    </button>)}</div>;
+}
+
+export function RecentCasesModule({ data, handlers }: ModuleProps): ReactElement {
+  const cases = data.dashboard?.recentCases ?? [];
+  if (!cases.length) return <p className="subtle-empty">暂无最近案件。</p>;
+  return <div className="dashboard-case-list">{cases.map(record =>
+    <button className="dashboard-case-row" key={record.id} onClick={() => handlers.onOpen(record)}>
+      <span><strong>{record.caseName}</strong><small>{record.caseNumber ?? record.court ?? '—'}</small></span>
+      <span>{formatDateTime(record.updatedAt)}</span>
+    </button>)}</div>;
+}
+
+export function RecentDocumentsModule({ data, handlers }: ModuleProps): ReactElement {
+  const documents = data.recentDocuments ?? [];
+  if (!documents.length) return <p className="subtle-empty">暂无最近文书。</p>;
+  return <div className="dashboard-case-list">{documents.map(record =>
+    <button className="dashboard-case-row" key={record.id} onClick={() => handlers.openCaseTarget(record.caseId, 'documents', record.id)}>
+      <span><strong>{record.title}</strong><small>{record.caseName} · {record.documentType}</small></span>
+      <span>{formatDateTime(record.updatedAt)}</span>
+    </button>)}</div>;
+}
+
+export function HearingsModule({ data, handlers }: ModuleProps): ReactElement {
+  const hearings = data.dashboard?.upcomingHearings ?? [];
+  if (!hearings.length) return <p className="subtle-empty">近期暂无庭审。</p>;
+  return <div className="dashboard-case-list">{hearings.map(record =>
+    <button key={record.id} className="dashboard-case-row" onClick={() => handlers.onOpen(record)}>
+      <span>{record.caseName}<small>{record.caseNumber ?? record.court}</small></span>{record.hearingDate}
+    </button>)}</div>;
+}
+
+export function QuickActionsModule({ handlers }: ModuleProps): ReactElement {
+  return <div className="work-actions">{actions.map(action =>
+    <button className="secondary-button" key={action} onClick={() => handlers.create(action)}>＋ {action}</button>)}</div>;
+}
+
+export function StatsModule({ data, handlers }: ModuleProps): ReactElement {
+  const evidence = data.evidenceDashboard;
+  return <div className="stat-grid">
+    <button className="stat-card" onClick={handlers.onBrowse}><FolderOpen size={20} /><span>证据总数 / 待整理</span><strong>{evidence?.evidenceCount ?? 0} / {evidence?.pendingEvidenceCount ?? 0}</strong></button>
+    <button className="stat-card" onClick={handlers.onBrowse}><FolderOpen size={20} /><span>争议焦点 / 未解决</span><strong>{evidence?.issueCount ?? 0} / {evidence?.unresolvedIssueCount ?? 0}</strong></button>
+  </div>;
+}
+
+export function RecentMaterialsModule({ data, handlers }: ModuleProps): ReactElement {
+  const evidence = data.evidenceDashboard;
+  const recentEvidence = evidence?.recentEvidence ?? [];
+  const recentIssues = evidence?.recentIssues ?? [];
+  if (!recentEvidence.length && !recentIssues.length) return <p className="subtle-empty">暂无证据或争议焦点记录。</p>;
+  return <>
+    <h3>最近新增证据</h3>
+    {recentEvidence.length === 0 ? <p className="subtle-empty">暂无证据</p> : <div className="dashboard-case-list">{recentEvidence.map(item =>
+      <button className="dashboard-case-row" key={item.id} onClick={() => handlers.openCaseTarget(item.case_id, 'evidence', item.id)}>
+        <span><strong>{item.title}</strong><small>案件：{item.case_name}</small></span>
+      </button>)}</div>}
+    <h3>最近新增争议焦点</h3>
+    {recentIssues.length === 0 ? <p className="subtle-empty">暂无争议焦点</p> : <div className="dashboard-case-list">{recentIssues.map(item =>
+      <button className="dashboard-case-row" key={item.id} onClick={() => handlers.openCaseTarget(item.case_id, 'issues', item.id)}>
+        <span><strong>{item.title}</strong><small>案件：{item.case_name}</small></span>
+      </button>)}</div>}
+  </>;
+}
+
+export function RecentClientsModule({ data, handlers }: ModuleProps): ReactElement {
+  const clients = data.clientDashboard?.recentUpdatedClients ?? [];
+  if (!clients.length) return <p className="subtle-empty">暂无客户。</p>;
+  return <div className="dashboard-case-list">{clients.map(client =>
+    <button className="dashboard-case-row" key={client.id} onClick={() => handlers.onOpenClient(client.id)}>
+      <span><strong>{client.name}</strong><small>{client.clientType}</small></span>
+      <span>{client.caseCount} 件案件</span>
+    </button>)}</div>;
+}

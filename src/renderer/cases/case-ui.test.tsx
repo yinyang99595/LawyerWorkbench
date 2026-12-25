@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaseRecord } from '../../shared/cases';
 import { CaseDetail } from './case-detail';
 import { CaseForm } from './case-form';
-import { CaseList } from './case-list';
+import { CaseWorkspace } from './case-workspace';
+import { CaseRail } from './case-rail';
 
 const caseRecord: CaseRecord = {
   id: 'd5779f80-8870-4471-a658-b3f7bbcf1fe2', caseName: '测试案件', caseNumber: '（2026）测01号', caseType: '合同', status: '审理中', court: '测试法院', judge: null,
@@ -31,13 +32,22 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('案件管理界面', () => {
-  it('显示空案件列表并进入新建流程', async () => {
+  it('显示空工作区并进入新建流程', async () => {
     casesApi.list.mockResolvedValue({ items: [], total: 0 });
     const onCreate = vi.fn();
-    render(<CaseList onCreate={onCreate} onOpen={vi.fn()} />);
-    await screen.findByText('暂无案件');
+    render(<CaseWorkspace detailTab="overview" onSelect={vi.fn()} onCreate={onCreate} onBack={vi.fn()} onEdit={vi.fn()} onChanged={vi.fn()} />);
+    await screen.findByText('选择案件开始工作');
     await userEvent.click(screen.getAllByRole('button', { name: '新建案件' })[1]);
     expect(onCreate).toHaveBeenCalledOnce();
+  });
+
+  it('案件窄列表渲染记录并把选择交给工作区', async () => {
+    casesApi.list.mockResolvedValue({ items: [caseRecord], total: 1 });
+    const onSelect = vi.fn();
+    render(<CaseRail selectedId={undefined} onSelect={onSelect} onCreate={vi.fn()} />);
+    const row = await screen.findByText('测试案件');
+    await userEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: caseRecord.id }));
   });
 
   it('校验并提交新建案件表单', async () => {
@@ -55,7 +65,7 @@ describe('案件管理界面', () => {
     const onEdit = vi.fn();
     render(<CaseDetail id={caseRecord.id} onBack={vi.fn()} onEdit={onEdit} onChanged={vi.fn()} />);
     await screen.findByText('测试案件');
-    await userEvent.click(screen.getByRole('button', { name: /编辑/ }));
+    await userEvent.click(screen.getByRole('button', { name: '编辑' }));
     expect(onEdit).toHaveBeenCalledWith(caseRecord);
   });
 

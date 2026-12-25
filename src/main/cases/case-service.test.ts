@@ -47,15 +47,25 @@ describe('CaseService', () => {
         await tasks.createTask({ title: String(offset), dueDate: day(offset), priority: '高', status: '待处理', caseId: null, description: null, notes: null });
       }
       await tasks.createEvent({ caseId: null, title: '零点', startAt: new Date(day(0) + 'T00:00:00').toISOString(), eventType: '日程', endAt: null, notes: null });
+      const linkedCase = await cases.create({ ...baseCase, caseNumber: null, caseName: '期限关联案件', hearingDate: day(0) });
+      await tasks.createTask({ title: 'linked', dueDate: day(0), priority: '普通', status: '待处理', caseId: linkedCase.id, description: null, notes: null });
+      await tasks.createEvent({ caseId: linkedCase.id, title: '关联日程', startAt: new Date(day(0) + 'T09:00:00').toISOString(), eventType: '日程', endAt: null, notes: null });
       const data = await cases.getDashboard();
       expect(data.today).toBe(day(0));
-      expect(data.upcomingHearings.map(item => item.hearingDate)).toEqual([0, 1, 2, 3, 4, 29].map(day));
-      expect(data.appointments.map(item => item.title)).toEqual(['零点']);
-      expect(data.deadlines.map(item => item.title)).toEqual(['-1', '0', '7']);
-      await tasks.setTaskStatus({ id: data.deadlines[1].id, status: '已完成' });
+      expect(data.upcomingHearings.map(item => item.hearingDate)).toEqual([0, 0, 1, 2, 3, 4, 29].map(day));
+      expect(data.appointments.map(item => item.title)).toEqual(['零点', '关联日程']);
+      expect(data.appointments.find(item => item.title === '关联日程')?.caseId).toBe(linkedCase.id);
+      expect(data.appointments.find(item => item.title === '零点')?.caseId).toBeNull();
+      expect(data.deadlines.map(item => item.title).sort()).toEqual(['-1', '0', '7', 'linked']);
+      const linkedDeadline = data.deadlines.find(item => item.title === 'linked');
+      expect(linkedDeadline?.caseId).toBe(linkedCase.id);
+      expect(linkedDeadline?.caseName).toBe('期限关联案件');
+      expect(data.deadlines.filter(item => item.title === '0').every(item => item.caseId === null)).toBe(true);
+      expect(linkedDeadline).toBeDefined();
+      await tasks.setTaskStatus({ id: linkedDeadline!.id, status: '已完成' });
       await db.close();
       await db.initialize();
-      expect((await cases.getDashboard()).deadlines.map(item => item.title)).toEqual(['-1', '7']);
+      expect((await cases.getDashboard()).deadlines.map(item => item.title).sort()).toEqual(['-1', '0', '7']);
     } finally { await db.close(); }
   });
 

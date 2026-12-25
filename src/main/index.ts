@@ -20,6 +20,7 @@ import { ensureApplicationDirectories } from './storage/data-directories';
 import { LocalFileStorageService } from './storage/file-storage-service';
 import { cleanupPreviews } from './storage/file-copy';
 import { ActivityStore } from './storage/activity-store';
+import { UiPreferencesStore } from './storage/ui-preferences-store';
 import { BackupService } from './storage/backup-service';
 import { getManifestSchemaVersion } from './storage/backup-format';
 import { DataRootResolver, defaultHistoricalDataPaths, defaultLocatorPath, type DataRootResolution } from './storage/data-root-resolver';
@@ -43,6 +44,7 @@ let evidenceService: EvidenceIssueService | undefined;
 let evidenceFileService: EvidenceFileService | undefined;
 let settingsService: SettingsService | undefined;
 let taskCalendarService: TaskCalendarService | undefined;
+let uiPreferencesStore: UiPreferencesStore | undefined;
 let workspaceProcessLock: WorkspaceProcessLock | undefined;
 let workspaceMaintenanceGate: WorkspaceMaintenanceGate | undefined;
 let shutdownComplete = false;
@@ -117,6 +119,7 @@ async function bootstrap(): Promise<StartupState> {
       join(directories.root, 'backups'), activity
     );
     taskCalendarService = new TaskCalendarService(database);
+    uiPreferencesStore = new UiPreferencesStore(directories.root, maintenanceGate);
     await logger.write('info', 'application_bootstrap_completed');
 
     return { applicationName: APPLICATION_NAME, dataDirectory: directories.root, databaseSchemaVersion };
@@ -140,10 +143,10 @@ function createWindow(startupState: StartupState): void {
     }
   });
 
-  if (!caseService || !clientService || !documentService || !evidenceService || !evidenceFileService || !settingsService || !taskCalendarService) {
+  if (!caseService || !clientService || !documentService || !evidenceService || !evidenceFileService || !settingsService || !taskCalendarService || !uiPreferencesStore) {
     throw new Error('领域服务未初始化。');
   }
-  registerIpcHandlers({ getStartupState: () => startupState, cases: caseService, clients: clientService, documents: documentService, evidence: evidenceService, evidenceFiles: evidenceFileService, settings: settingsService, tasks: taskCalendarService });
+  registerIpcHandlers({ getStartupState: () => startupState, cases: caseService, clients: clientService, documents: documentService, evidence: evidenceService, evidenceFiles: evidenceFileService, settings: settingsService, tasks: taskCalendarService, uiPrefs: uiPreferencesStore });
   registerCloseResponseRouter();
   windowCloseCoordinator = new WindowCloseCoordinator(mainWindow, dialog, 3_000, () => shutdownCoordinator?.cancelQuitRequest());
   windowCloseCoordinator.install();

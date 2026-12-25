@@ -81,7 +81,7 @@ it('blocks missing document fields and cancels a dirty form only after confirmat
   await userEvent.type(screen.getByRole('textbox', { name: /文书名称/ }), '委托书');
   await userEvent.keyboard('{Escape}');
   await userEvent.click(await screen.findByText('放弃修改'));
-  expect(await screen.findByText('今日工作')).toBeTruthy();
+  expect(await screen.findByText('今日时间线')).toBeTruthy();
 });
 
 it('scopes shortcuts to the list, form and dialog and respects composition and textareas', async () => {

@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { APPLICATION_VERSION } from '../../shared/application-identity';
 import { WorkspaceIdentityError, WorkspaceIdentityStore } from './workspace-identity';
 
 const roots: string[] = [];
@@ -47,7 +48,7 @@ describe('WorkspaceIdentityStore', () => {
     await store.createMarker({ dataRoot, environment: 'test', schemaVersion: 0 });
 
     const updated = await store.updateMarkerVersions(dataRoot, 8);
-    expect(updated).toMatchObject({ schemaVersion: 8, lastWriterVersion: '0.1.2', minimumReaderVersion: '0.1.2' });
+    expect(updated).toMatchObject({ schemaVersion: 8, lastWriterVersion: APPLICATION_VERSION, minimumReaderVersion: APPLICATION_VERSION });
   });
 });
 

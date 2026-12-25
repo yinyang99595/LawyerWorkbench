@@ -25,6 +25,30 @@ describe('DocumentService', () => {
     await database.close(); const reopened = new DatabaseConnection(databasePath, undefined, undefined, fixture.gate); const reopenedMutations = new WorkspaceMutationCoordinator(workspaceId, reopened, files, fixture.journal); await reopened.initialize(); expect((await new DocumentService(reopened, files, reopenedMutations).get(created.id))?.sha256).toBe(created.sha256); await reopened.close();
   });
 
+  it('reads plain-text content in-app with type, size and integrity guards', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'plw-documents-')); roots.push(root); const databasePath = join(root, 'data', 'workbench.db'); const { database, files, mutations } = createStorageFixture(root, databasePath); await database.initialize(); const cases = new CaseService(database); const record = await cases.create(caseInput); const documents = new DocumentService(database, files, mutations);
+    const textPath = join(root, '庭审笔记.txt'); await writeFile(textPath, Buffer.from('第一次庭审笔记\n双方交换证据。', 'utf8'));
+    const upload = await documents.prepareUpload(textPath);
+    const created = await documents.create({ caseId: record.id, title: '庭审笔记', documentType: '其他', documentDate: null, status: '草稿', description: null, notes: null, uploadToken: upload.uploadToken });
+    const content = await documents.readContent({ id: created.id });
+    expect(content.mimeType).toBe('text/plain');
+    expect(content.content).toContain('双方交换证据');
+
+    const pdfPath = join(root, '证据.pdf'); await writeFile(pdfPath, Buffer.from('%PDF-1.4 fake'));
+    const pdfUpload = await documents.prepareUpload(pdfPath);
+    const pdf = await documents.create({ caseId: record.id, title: '证据扫描件', documentType: '证据材料', documentDate: null, status: '草稿', description: null, notes: null, uploadToken: pdfUpload.uploadToken });
+    await expect(documents.readContent({ id: pdf.id })).rejects.toThrow('不支持应用内阅读');
+
+    await documents.remove(created);
+    await expect(documents.readContent({ id: created.id })).rejects.toThrow('已删除文书不能阅读');
+
+    await documents.restore(created);
+    const { unlink } = await import('node:fs/promises');
+    await unlink(files.getFilePath(created.storageKey));
+    await expect(documents.readContent({ id: created.id })).rejects.toThrow('原文件缺失');
+    await database.close();
+  });
+
   it('purges a stored file when document database creation fails', async () => {
     const root = await mkdtemp(join(tmpdir(), 'plw-documents-')); roots.push(root); const databasePath = join(root, 'data', 'workbench.db'); const { database, files, mutations, gate } = createStorageFixture(root, databasePath); await database.initialize(); const documents = new DocumentService(database, files, mutations); const sourcePath = join(root, 'draft.txt'); await writeFile(sourcePath, 'draft'); const upload = await documents.prepareUpload(sourcePath);
     await expect(documents.create({ caseId: 'd5779f80-8870-4471-a658-b3f7bbcf1fe2', title: '无效案件文书', documentType: '其他', documentDate: null, status: '草稿', description: null, notes: null, uploadToken: upload.uploadToken })).rejects.toThrow('案件');

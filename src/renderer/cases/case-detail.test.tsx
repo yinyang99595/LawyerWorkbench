@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { defaultUiPreferences } from '../../shared/ui-preferences';
 import { CaseDetail } from './case-detail';
 import { UnsavedChangesProvider } from '../components/unsaved-changes-guard';
 
@@ -20,7 +21,7 @@ vi.mock('../evidence/issue-panel', async () => {
 });
 vi.mock('../evidence/matrix-panel', () => ({ MatrixPanel: () => <div>证据矩阵工作区</div> }));
 
-const cases = { get: vi.fn(), getClients: vi.fn() };
+const cases = { get: vi.fn(), getClients: vi.fn(), update: vi.fn() };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -50,4 +51,50 @@ it('guards a dirty issue editor before changing case-detail tabs', async () => {
   await userEvent.click(screen.getByRole('button', { name: '文书' }));
   await userEvent.click(screen.getByRole('button', { name: '放弃修改' }));
   expect(await screen.findByText('文书工作区')).toBeTruthy();
+});
+
+it('persists the detail tab and restores the remembered scroll position per case', async () => {
+  const uiPrefs = { get: vi.fn(), update: vi.fn() };
+  uiPrefs.get.mockResolvedValue({ ...defaultUiPreferences(), caseMemory: { c1: { tab: 'documents', scrollY: 240, updatedAt: new Date().toISOString() } } });
+  uiPrefs.update.mockResolvedValue(undefined);
+  Object.defineProperty(window, 'lawyerWorkbench', { configurable: true, value: { cases, uiPrefs } });
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  render(<CaseDetail id="c1" initialTab="overview" onBack={vi.fn()} onEdit={vi.fn()} onChanged={vi.fn()} />);
+  await screen.findByText('合同纠纷');
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 240));
+  await userEvent.click(screen.getByRole('button', { name: '证据' }));
+  await waitFor(() => expect(uiPrefs.update).toHaveBeenCalledWith(expect.objectContaining({ caseMemory: { c1: expect.objectContaining({ tab: 'evidence' }) } })));
+  scrollTo.mockRestore();
+});
+
+it('edits overview fields in place with real save status, keeps input on failure and retries', async () => {
+  const record = { id: 'c1', caseName: '合同纠纷', caseNumber: null, caseType: '民事', status: '审理中', court: null, judge: null, filingDate: null, hearingDate: null, amount: null, description: null, notes: null, archivedAt: null, archivedFromStatus: null, createdAt: '2026-11-17T00:00:00.000Z', updatedAt: '2026-11-17T00:00:00.000Z', deletedAt: null };
+  cases.get.mockResolvedValue(record);
+  cases.update.mockRejectedValueOnce(new Error('法院不能超过 200 个字符。'));
+  cases.update.mockResolvedValue({ ...record, court: '上海市第一中级人民法院' });
+  render(<CaseDetail id="c1" initialTab="overview" onBack={vi.fn()} onEdit={vi.fn()} onChanged={vi.fn()} />);
+  await screen.findByText('合同纠纷');
+  await userEvent.click(screen.getByRole('button', { name: '编辑法院' }));
+  const input = screen.getByLabelText('编辑法院');
+  await userEvent.type(input, '上海市第一中级人民法院');
+  await userEvent.click(screen.getByRole('button', { name: '保存' }));
+  expect(await screen.findByText(/法院不能超过/)).toBeTruthy();
+  expect((input as HTMLInputElement).value).toBe('上海市第一中级人民法院');
+  await userEvent.click(screen.getByRole('button', { name: '重试' }));
+  await waitFor(() => expect(cases.update).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText('已保存')).toBeTruthy();
+  await waitFor(() => expect(cases.update).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c1', court: '上海市第一中级人民法院' })));
+});
+
+it('collapses the auxiliary client section and persists the preference', async () => {
+  cases.get.mockResolvedValue({ id: 'c1', caseName: '合同纠纷', caseNumber: null, caseType: '民事', status: '审理中', court: null, judge: null, filingDate: null, hearingDate: null, amount: null, description: null, notes: null, archivedAt: null, archivedFromStatus: null, createdAt: '2026-11-17T00:00:00.000Z', updatedAt: '2026-11-17T00:00:00.000Z', deletedAt: null });
+  cases.getClients.mockResolvedValue([{ id: 'cl1', name: '客户甲', clientType: '公司', phone: null, email: null, isPrimary: true, deletedAt: null }]);
+  const uiPrefs = { get: vi.fn().mockResolvedValue(defaultUiPreferences()), update: vi.fn().mockResolvedValue(undefined) };
+  Object.defineProperty(window, 'lawyerWorkbench', { configurable: true, value: { cases, uiPrefs } });
+  render(<CaseDetail id="c1" initialTab="overview" onBack={vi.fn()} onEdit={vi.fn()} onChanged={vi.fn()} />);
+  expect(await screen.findByText('客户甲')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button', { name: '收起辅助区' }));
+  await waitFor(() => expect(uiPrefs.update).toHaveBeenCalledWith({ workspace: { auxCollapsed: true } }));
+  expect(screen.queryByText('客户甲')).toBeNull();
+  expect(screen.getByRole('button', { name: '展开辅助区' })).toBeTruthy();
 });

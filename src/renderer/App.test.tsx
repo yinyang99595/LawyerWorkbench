@@ -15,7 +15,15 @@ vi.mock('./cases/case-form', async () => {
     return <><input aria-label="案件草稿" value={value} onChange={(event) => setValue(event.target.value)} /><button type="button" onClick={onCancel}>取消案件</button></>;
   } };
 });
-vi.mock('./cases/case-list', () => ({ CaseList: () => <div /> }));
+vi.mock('./cases/case-workspace', async () => {
+  const { CaseDetail } = await import('./cases/case-detail');
+  return {
+    CaseWorkspace: ({ selected, detailTab, targetId, onCreate }: { selected?: { id: string }; detailTab?: import('./cases/case-detail').CaseDetailTab; targetId?: string; onCreate(): void }) =>
+      selected
+        ? <CaseDetail id={selected.id} initialTab={detailTab} targetId={targetId} onBack={vi.fn()} onEdit={vi.fn()} onChanged={vi.fn()} />
+        : <button data-testid="workspace-empty" onClick={onCreate}>选择案件</button>
+  };
+});
 vi.mock('./clients/client-detail', () => ({ ClientDetail: () => <div /> }));
 vi.mock('./clients/client-form', () => ({ ClientForm: () => <div /> }));
 vi.mock('./clients/client-list', () => ({ ClientList: () => <div data-testid="client-list" /> }));

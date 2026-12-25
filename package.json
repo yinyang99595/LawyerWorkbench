@@ -1,6 +1,6 @@
 {
   "name": "personal-lawyer-workbench",
-  "version": "0.1.2",
+  "version": "0.2.3",
   "description": "本地优先的个人律师工作台",
   "private": true,
   "main": "dist-electron/main/index.js",
@@ -17,7 +17,8 @@
     "build:renderer": "vite build --configLoader runner",
     "build:main": "tsc -p tsconfig.main.json",
     "build:preload": "tsc -p tsconfig.preload.json",
-    "dist:win": "npm run build && powershell.exe -NoProfile -File scripts/package-windows.ps1",
+    "dist:win": "npm run build && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1",
+    "check:release": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-release-routing.ps1",
     "postinstall": "node -e \"console.log('No native modules require rebuilding.')\""
   },
   "build": {
