@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { pickSelectOption } from '../test-utils/custom-select';
 
 const record = { id: 'a', caseName: '庭审案件', hearingDate: '2026-12-14', updatedAt: new Date().toISOString(), createdAt: new Date().toISOString() };
 const second = { ...record, id: 'b', caseName: '其他案件' };
@@ -53,11 +54,14 @@ it.each(['任务', '日程', '证据'])('prefills an editable case for %s, prese
   await userEvent.click(screen.getByText('新建' + kind));
   const title = await screen.findByLabelText(kind + '名称');
   expect(document.activeElement).toBe(title);
-  const picker = screen.getByLabelText('关联案件') as HTMLSelectElement;
-  await waitFor(() => expect(picker.value).toBe('a'));
-  await userEvent.selectOptions(picker, 'b');
+  const picker = screen.getByLabelText('关联案件');
+  await waitFor(() => expect(picker.getAttribute('data-value')).toBe('a'));
+  await pickSelectOption(picker, '其他案件');
   await userEvent.type(title, '第一条');
-  await userEvent.click(screen.getByText('明天'));
+  const dateLabels: Record<string, string> = { 任务: '截止日期', 日程: '开始时间', 证据: '取得日期' };
+  const dateLabel = dateLabels[kind];
+  await userEvent.click(screen.getByLabelText(dateLabel));
+  await userEvent.click(await screen.findByRole('button', { name: '明天' }));
   create.mockRejectedValueOnce(new Error());
   await userEvent.click(screen.getByText('保存并继续新增'));
   expect(await screen.findByText(/保存失败/)).toBeTruthy();
@@ -65,7 +69,7 @@ it.each(['任务', '日程', '证据'])('prefills an editable case for %s, prese
   await userEvent.click(screen.getByText('保存并继续新增'));
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: '第一条', caseId: 'b' }));
   expect((title as HTMLInputElement).value).toBe('');
-  expect(picker.value).toBe('b');
+  expect(picker.getAttribute('data-value')).toBe('b');
   await userEvent.type(title, '第二条');
   await userEvent.keyboard('{Control>}{Enter}{/Control}');
   expect(create).toHaveBeenCalledTimes(3);

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EvidenceWorkspace } from './evidence-workspace';
+import { pickSelectOption } from '../test-utils/custom-select';
 
 const cases = { list: vi.fn() };
 const evidence = { list: vi.fn(), listIssues: vi.fn(), matrix: vi.fn() };
@@ -12,6 +12,6 @@ afterEach(cleanup);
 
 it('selects a real case before loading its evidence through Preload', async () => {
   render(<EvidenceWorkspace onOpenCase={vi.fn()} />);
-  await userEvent.selectOptions(await screen.findByLabelText('选择证据案件'), 'd5779f80-8870-4471-a658-b3f7bbcf1fe2');
+  await pickSelectOption(await screen.findByLabelText('选择证据案件'), '合同纠纷');
   expect(evidence.list).toHaveBeenCalledWith(expect.objectContaining({ caseId: 'd5779f80-8870-4471-a658-b3f7bbcf1fe2' }));
 });

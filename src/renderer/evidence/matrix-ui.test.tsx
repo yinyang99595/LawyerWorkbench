@@ -4,6 +4,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MatrixPanel } from "./matrix-panel";
+import { pickSelectOption } from "../test-utils/custom-select";
 
 const evidence = {
   matrix: vi.fn(),
@@ -29,12 +30,11 @@ afterEach(cleanup);
 
 it("creates a relation through the Preload boundary", async () => {
   render(<MatrixPanel caseId="c4f5bff8-2de7-4137-9bfd-3e26a2f525f7" />);
-  await screen.findByText("是否付款");
-  await userEvent.selectOptions(
-    screen.getByLabelText("选择争议焦点"),
-    issue.id,
-  );
-  await userEvent.selectOptions(screen.getByLabelText("选择证据"), item.id);
+  const issueSelect = screen.getByLabelText("选择争议焦点");
+  await userEvent.click(issueSelect);
+  expect(await screen.findByRole('option', { name: "是否付款" })).toBeTruthy();
+  await pickSelectOption(issueSelect, "是否付款");
+  await pickSelectOption(screen.getByLabelText("选择证据"), "银行流水");
   await userEvent.click(screen.getByRole("button", { name: "建立关联" }));
   expect(evidence.link).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -77,9 +77,11 @@ it("prevents duplicate relation creation while the first request is pending", as
   let resolveLink: (() => void) | undefined;
   evidence.link.mockReturnValueOnce(new Promise<void>((resolve) => { resolveLink = resolve; }));
   render(<MatrixPanel caseId="c4f5bff8-2de7-4137-9bfd-3e26a2f525f7" />);
-  await screen.findByText("是否付款");
-  await userEvent.selectOptions(screen.getByLabelText("选择争议焦点"), issue.id);
-  await userEvent.selectOptions(screen.getByLabelText("选择证据"), item.id);
+  const issueSelect = screen.getByLabelText("选择争议焦点");
+  await userEvent.click(issueSelect);
+  expect(await screen.findByRole('option', { name: "是否付款" })).toBeTruthy();
+  await pickSelectOption(issueSelect, "是否付款");
+  await pickSelectOption(screen.getByLabelText("选择证据"), "银行流水");
   const submit = screen.getByRole("button", { name: "建立关联" });
   await userEvent.click(submit);
   await userEvent.click(submit);

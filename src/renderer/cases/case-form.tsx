@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactElement, useEffect, useRef, useState } from 'react';
-import { DateShortcuts } from '../components/date-shortcuts';
+import { CustomDatePicker } from '../components/custom-date-picker';
+import { CustomSelect } from '../components/custom-select';
 import { CASE_STATUSES, CASE_TYPES, caseCreateSchema, type CaseInput, type CaseRecord } from '../../shared/cases';
 import type { ClientRecord } from '../../shared/clients';
 import { useDirtyRegistration, useDirtySnapshot } from '../components/unsaved-changes-guard';
@@ -91,14 +92,14 @@ export function CaseForm({ initialCase, onSave, onCancel }: CaseFormProps): Reac
         <div className="form-grid">
           <Field label="案件名称" error={errors.caseName} required><input value={values.caseName} onChange={(event) => update('caseName', event.target.value)} maxLength={200} autoFocus /></Field>
           <Field label="案件编号" error={errors.caseNumber}><input value={values.caseNumber} onChange={(event) => update('caseNumber', event.target.value)} maxLength={100} /></Field>
-          <Field label="案件类型" error={errors.caseType} required><select value={values.caseType} onChange={(event) => update('caseType', event.target.value)}>{CASE_TYPES.map((type) => <option key={type}>{type}</option>)}</select></Field>
-          <Field label="案件状态" error={errors.status} required><select value={values.status} onChange={(event) => update('status', event.target.value)}>{CASE_STATUSES.map((status) => <option key={status}>{status}</option>)}</select></Field>
+          <Field label="案件类型" error={errors.caseType} required><CustomSelect aria-label="案件类型" value={values.caseType} options={CASE_TYPES} invalid={Boolean(errors.caseType)} onChange={(caseType) => update('caseType', caseType)} /></Field>
+          <Field label="案件状态" error={errors.status} required><CustomSelect aria-label="案件状态" value={values.status} options={CASE_STATUSES} invalid={Boolean(errors.status)} onChange={(status) => update('status', status)} /></Field>
           <Field label="法院" error={errors.court}><input value={values.court} onChange={(event) => update('court', event.target.value)} maxLength={200} /></Field>
           <Field label="承办法官" error={errors.judge}><input value={values.judge} onChange={(event) => update('judge', event.target.value)} maxLength={100} /></Field>
-          <Field label="立案日期" error={errors.filingDate}><><input type="date" value={values.filingDate} onChange={(event) => update('filingDate', event.target.value)} /><DateShortcuts onPick={value => update('filingDate', value)} /></></Field>
-          <Field label="开庭日期" error={errors.hearingDate}><><input type="date" value={values.hearingDate} onChange={(event) => update('hearingDate', event.target.value)} /><DateShortcuts onPick={value => update('hearingDate', value)} /></></Field>
+          <Field label="立案日期" error={errors.filingDate}><CustomDatePicker aria-label="立案日期" value={values.filingDate} invalid={Boolean(errors.filingDate)} onChange={(value) => update('filingDate', value)} /></Field>
+          <Field label="开庭日期" error={errors.hearingDate}><CustomDatePicker aria-label="开庭日期" value={values.hearingDate} invalid={Boolean(errors.hearingDate)} onChange={(value) => update('hearingDate', value)} /></Field>
           <Field label="涉案金额" error={errors.amount}><input inputMode="decimal" value={values.amount} onChange={(event) => update('amount', event.target.value)} placeholder="例如 125000.00" /></Field>
-          <Field label="委托客户" error={errors.primaryClientId}><select value={values.primaryClientId} onChange={(event) => update('primaryClientId', event.target.value)}><option value="">暂不关联客户</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}（{client.clientType}）</option>)}</select></Field>
+          <Field label="委托客户" error={errors.primaryClientId}><CustomSelect aria-label="委托客户" value={values.primaryClientId} invalid={Boolean(errors.primaryClientId)} onChange={(primaryClientId) => update('primaryClientId', primaryClientId)} options={[{ value: '', label: '暂不关联客户' }, ...clients.map((client) => ({ value: client.id, label: `${client.name}（${client.clientType}）` }))]} /></Field>
         </div>
       </section>
       <section className="form-section">

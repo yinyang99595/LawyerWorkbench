@@ -1,0 +1,545 @@
+/* ==========================================================================
+   个人律师工作台 · 设计令牌（唯一视觉数值来源）
+   --------------------------------------------------------------------------
+   分层：
+   1. 原始值（--raw-*）：只允许语义层引用，页面与组件不得直接使用。
+   2. 语义角色（--bg / --surface / --ink / ...）：浅色为默认；深色由
+      [data-theme="dark"] 独立调校，深色不是浅色反转。
+   3. 组件角色（--select-* / --theme-toggle-* / --z-view-* / --dur-ink）：
+      只服务本次改动的选择控件与顶栏主题切换，全部引用语义层。
+   主题约定：运行时只向 <html> 写入 data-theme="light" | "dark"（"system"
+   也解析为当前生效的明确主题），因此本文件不使用 prefers-color-scheme
+   媒体查询覆盖 :root，避免显式主题与系统主题互相串色。
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* 1. 原始值 · 浅色青瓷调色 */
+  --raw-white: #ffffff;
+  --raw-teal-25: #f5faf8;
+  --raw-teal-50: #f1f6f4;
+  --raw-teal-75: #eef5f2;
+  --raw-teal-100: #e9f2ee;
+  --raw-teal-200: #e1f1ed;
+  --raw-teal-350: #a5d5cb;
+  --raw-teal-600: #0f766e;
+  --raw-teal-700: #0b5d55;
+  --raw-line-200: #e6efeb;
+  --raw-line-300: #d7e4df;
+  --raw-line-400: #b9cfc7;
+  --raw-ink-900: #1b332d;
+  --raw-ink-700: #33514a;
+  --raw-ink-600: #4c6860;
+  --raw-ink-500: #526d65;
+  --raw-ok-50: #e9f5ee;
+  --raw-ok-300: #b5d8c4;
+  --raw-ok-600: #1f7a4d;
+  --raw-warn-50: #fbf3e2;
+  --raw-warn-300: #e3c894;
+  --raw-warn-700: #96610a;
+  --raw-danger-50: #fdecea;
+  --raw-danger-300: #eeb4ac;
+  --raw-danger-600: #bb2d20;
+  --raw-info-50: #edf4fc;
+  --raw-info-300: #aecbe6;
+  --raw-info-700: #1e5a90;
+  --raw-side-50: #eaf6f3;
+  --raw-side-200: #a3c4bd;
+  --raw-side-500: #24504a;
+  --raw-side-600: #1d5a52;
+  --raw-side-700: #1a453e;
+  --raw-side-800: #123330;
+  --raw-reading-bg: #fffcf6;
+  --raw-reading-ink: #23344a;
+  --raw-reading-border: #ab946c;
+  --raw-reading-accent: #b88f52;
+  --raw-shadow-1: 0 1px 2px rgba(27, 51, 45, 0.06), 0 4px 14px rgba(27, 51, 45, 0.05);
+  --raw-shadow-2: 0 8px 28px rgba(27, 51, 45, 0.14);
+  --raw-overlay: rgba(12, 21, 19, 0.52);
+
+  /* 2. 语义角色 · 浅色 */
+  --bg: var(--raw-teal-50);
+  --surface: var(--raw-white);
+  --surface-2: var(--raw-teal-25);
+  --surface-3: var(--raw-teal-100);
+  --surface-4: var(--raw-teal-75);
+  --border: var(--raw-line-300);
+  --border-strong: var(--raw-line-400);
+  --hair: var(--raw-line-200);
+  --ink: var(--raw-ink-900);
+  --ink-2: var(--raw-ink-700);
+  --muted: var(--raw-ink-600);
+  --faint: var(--raw-ink-500);
+  --brand: var(--raw-teal-600);
+  --brand-strong: var(--raw-teal-700);
+  --brand-soft: var(--raw-teal-200);
+  --brand-contrast: var(--raw-white);
+  --brand-border: var(--raw-teal-350);
+  --focus-color: var(--raw-teal-600);
+  --ok: var(--raw-ok-600);
+  --ok-bg: var(--raw-ok-50);
+  --ok-border: var(--raw-ok-300);
+  --warn: var(--raw-warn-700);
+  --warn-bg: var(--raw-warn-50);
+  --warn-border: var(--raw-warn-300);
+  --danger: var(--raw-danger-600);
+  --danger-bg: var(--raw-danger-50);
+  --danger-border: var(--raw-danger-300);
+  --on-danger: var(--raw-white);
+  --info: var(--raw-info-700);
+  --info-bg: var(--raw-info-50);
+  --info-border: var(--raw-info-300);
+  --side-bg: var(--raw-side-800);
+  --side-hover: var(--raw-side-700);
+  --side-active: var(--raw-side-600);
+  --side-ink: var(--raw-side-200);
+  --side-strong: var(--raw-side-50);
+  --side-border: var(--raw-side-500);
+  --reading-bg: var(--raw-reading-bg);
+  --reading-ink: var(--raw-reading-ink);
+  --reading-border: var(--raw-reading-border);
+  --reading-accent: var(--raw-reading-accent);
+
+  /* 形状、阴影、遮罩 */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --shadow-1: var(--raw-shadow-1);
+  --shadow-2: var(--raw-shadow-2);
+  --overlay: var(--raw-overlay);
+
+  /* 描边与间距角色 */
+  --border-width: 1px;
+  --border-width-focus: 2px;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* 字阶 */
+  --font-ui: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs-md: 13.5px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 22px;
+
+  /* 动效：进入自然减速，退出迅速干净 */
+  --dur-press: 80ms;
+  --dur-hover: 120ms;
+  --dur-select: 150ms;
+  --dur-tab: 160ms;
+  --dur-list: 190ms;
+  --dur-drawer: 240ms;
+  --dur-modal: 210ms;
+  --dur-page: 220ms;
+  --dur-layout: 240ms;
+  --dur-ink: 420ms;
+  --dur-select-close: 90ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-std: cubic-bezier(0.3, 0, 0.2, 1);
+  --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  /* 层级 */
+  --z-sticky: 20;
+  --z-drawer: 40;
+  --z-modal: 50;
+  --z-popover: 60;
+  --z-toast: 70;
+  --z-view-old: 90;
+  --z-view-new: 91;
+
+  /* 3. 组件角色 · 自定义选择控件（随主题自动解析语义色） */
+  --select-radius: var(--r-sm);
+  --select-border-width: var(--border-width);
+  --select-border: var(--border-strong);
+  --select-border-hover: var(--brand-border);
+  --select-border-focus: var(--brand);
+  --select-border-invalid: var(--danger);
+  --select-bg: var(--surface);
+  --select-bg-hover: var(--surface-2);
+  --select-bg-disabled: var(--surface-2);
+  --select-text: var(--ink);
+  --select-text-placeholder: var(--faint);
+  --select-text-disabled: var(--faint);
+  --select-chevron: var(--muted);
+  --select-shadow-invalid: inset 0 0 0 var(--border-width) var(--danger);
+  --select-disabled-opacity: 0.62;
+  --select-height-md: 34px;
+  --select-height-sm: 30px;
+  --select-height-xs: 28px;
+  --select-padding-left: 9px;
+  --select-padding-right: 8px;
+  --select-padding-left-compact: 7px;
+  --select-padding-right-compact: 6px;
+  --select-font-md: var(--fs-md);
+  --select-font-sm: var(--fs-sm);
+  --select-font-option: var(--fs-md);
+  --select-chevron-size: 15px;
+  --select-chevron-size-compact: 13px;
+  --select-popover-bg: var(--surface);
+  --select-popover-border: var(--border-strong);
+  --select-popover-shadow: var(--shadow-2);
+  --select-popover-radius: var(--r-md);
+  --select-popover-padding: 5px;
+  --select-popover-max-height: 320px; /* 完整容纳案件 rail 的 9 项状态筛选（9×32 + 上下内边距与边框） */
+  --select-popover-min-width: 132px;
+  --select-popover-gap: 4px;
+  --select-viewport-margin: 8px;
+  --select-option-height: 32px;
+  --select-option-padding-x: 9px;
+  --select-option-padding-y: 6px;
+  --select-option-radius: var(--r-sm);
+  --select-option-gap: 7px;
+  --select-option-bg-hover: var(--surface-2);
+  --select-option-bg-active: var(--surface-4);
+  --select-option-ring-active: var(--brand);
+  --select-option-selected-bg: var(--brand-soft);
+  --select-option-selected-text: var(--brand-strong);
+  --select-option-disabled-text: var(--faint);
+  --select-check-size: 14px;
+  --select-check-color: var(--brand);
+  --select-empty-text: var(--faint);
+  --select-empty-padding: 10px;
+
+  /* 3. 组件角色 · 顶栏主题切换按钮 */
+  --theme-toggle-size: 34px;
+  --theme-toggle-radius: var(--r-sm);
+  --theme-toggle-icon-size: 18px;
+  --theme-toggle-text: var(--ink-2);
+  --theme-toggle-text-hover: var(--ink);
+  --theme-toggle-bg-hover: var(--surface-2);
+
+  /* 3. 组件角色 · 自定义日期/日期时间选择器（CustomDatePicker，随主题自动解析语义色） */
+  --date-trigger-width: 176px;
+  --date-trigger-width-datetime: 216px;
+  --date-inline-width: 176px;
+  --date-inline-width-datetime: 216px;
+  --date-trigger-height-md: var(--select-height-md);
+  --date-trigger-height-sm: var(--select-height-sm);
+  --date-trigger-radius: var(--select-radius);
+  --date-trigger-border-width: var(--select-border-width);
+  --date-trigger-border: var(--select-border);
+  --date-trigger-border-hover: var(--select-border-hover);
+  --date-trigger-border-focus: var(--select-border-focus);
+  --date-trigger-border-invalid: var(--select-border-invalid);
+  --date-trigger-bg: var(--select-bg);
+  --date-trigger-bg-hover: var(--select-bg-hover);
+  --date-trigger-bg-disabled: var(--select-bg-disabled);
+  --date-trigger-text: var(--select-text);
+  --date-trigger-text-placeholder: var(--select-text-placeholder);
+  --date-trigger-text-disabled: var(--select-text-disabled);
+  --date-trigger-icon: var(--select-chevron);
+  --date-trigger-icon-active: var(--brand);
+  --date-trigger-shadow-invalid: var(--select-shadow-invalid);
+  --date-trigger-disabled-opacity: var(--select-disabled-opacity);
+  --date-trigger-padding-left: var(--select-padding-left);
+  --date-trigger-padding-right: 3px;
+  --date-trigger-padding-left-compact: var(--select-padding-left-compact);
+  --date-trigger-padding-right-compact: 2px;
+  --date-trigger-font-md: var(--select-font-md);
+  --date-trigger-font-sm: var(--select-font-sm);
+  --date-trigger-gap: 2px;
+  --date-trigger-icon-button-size: 26px;
+  --date-trigger-icon-button-size-compact: 24px;
+  --date-trigger-icon-size: var(--select-chevron-size);
+  --date-trigger-icon-size-compact: var(--select-chevron-size-compact);
+  --date-trigger-icon-radius: var(--r-sm);
+  --date-trigger-icon-bg-hover: var(--surface-2);
+  --date-trigger-icon-text-hover: var(--ink);
+  --date-trigger-clear-size: 22px;
+  --date-trigger-clear-icon-size: 12px;
+  --date-trigger-clear-radius: var(--r-sm);
+  --date-trigger-clear-text: var(--faint);
+  --date-trigger-clear-text-hover: var(--ink);
+  --date-trigger-clear-bg-hover: var(--surface-3);
+  --date-focus-ring-width: var(--focus-ring-width);
+  --date-focus-ring-offset: var(--focus-ring-offset);
+  --date-focus-ring-offset-inset: calc(var(--date-focus-ring-width) * -1);
+  --date-focus-outline: var(--focus-color);
+  --date-control-transition: var(--dur-hover);
+  --date-ease-std: var(--ease-std);
+  --date-trigger-line-height: 1.2;
+
+  --date-popover-bg: var(--select-popover-bg);
+  --date-popover-border: var(--select-popover-border);
+  --date-popover-border-width: var(--select-border-width);
+  --date-popover-shadow: var(--select-popover-shadow);
+  --date-popover-radius: var(--select-popover-radius);
+  --date-popover-padding: 8px;
+  --date-popover-gap: 6px;
+  --date-popover-width: 304px;
+  --date-popover-estimated-height: 354px;
+  --date-popover-datetime-estimated-height: 425px;
+  --date-viewport-margin: var(--select-viewport-margin);
+  --date-duration-open: var(--dur-select);
+  --date-duration-close: var(--dur-select-close);
+  --date-ease-open: var(--ease-out);
+  --date-ease-close: var(--ease-std);
+  --date-popover-open-scale: 0.985;
+  --date-reduced-duration: 0.01ms;
+  --date-reduced-delay: 0ms;
+
+  --date-header-height: 28px;
+  --date-header-gap: 4px;
+  --date-nav-size: 28px;
+  --date-nav-icon-size: 15px;
+  --date-nav-radius: var(--r-sm);
+  --date-nav-text: var(--muted);
+  --date-nav-text-hover: var(--ink);
+  --date-nav-bg-hover: var(--surface-2);
+  --date-nav-border-hover: var(--brand-border);
+  --date-title-height: 28px;
+  --date-title-padding-x: 10px;
+  --date-title-radius: var(--r-sm);
+  --date-title-font: var(--fs-md);
+  --date-title-weight: 600;
+  --date-title-text: var(--ink);
+  --date-title-bg-hover: var(--surface-2);
+  --date-title-text-hover: var(--brand-strong);
+
+  --date-weekday-height: 22px;
+  --date-weekday-font: var(--fs-xs);
+  --date-weekday-text: var(--faint);
+  --date-weekday-letter-spacing: 0.02em;
+  --date-grid-columns: 7;
+  --date-grid-gap: 2px;
+  --date-grid-padding-top: 4px;
+  --date-cell-size: 34px;
+  --date-cell-radius: var(--r-sm);
+  --date-cell-font: var(--fs-md);
+  --date-cell-weight: 500;
+  --date-cell-text: var(--ink-2);
+  --date-cell-text-hover: var(--ink);
+  --date-cell-text-muted: var(--faint);
+  --date-cell-text-disabled: var(--faint);
+  --date-cell-bg: transparent;
+  --date-cell-bg-hover: var(--surface-2);
+  --date-cell-ring-hover: var(--focus-color);
+  --date-cell-ring-width: var(--border-width-focus);
+  --date-cell-hover-scale: 1.06;
+  --date-cell-transition-duration: var(--dur-hover);
+  --date-cell-transition-ease: var(--ease-out);
+  --date-cell-selected-bg: var(--brand);
+  --date-cell-selected-text: var(--brand-contrast);
+  --date-cell-selected-ring: var(--brand-contrast);
+  --date-cell-selected-weight: 700;
+  --date-cell-today-border: var(--brand-border);
+  --date-cell-today-border-width: var(--border-width);
+  --date-cell-today-dot-size: 3px;
+  --date-cell-today-dot-offset: 4px;
+  --date-cell-today-dot: var(--brand);
+  --date-cell-today-dot-selected: var(--brand-contrast);
+  --date-cell-day-number-line-height: 1;
+  --date-cell-sheen-opacity: 0.28;
+  --date-cell-sheen-radius: 38px;
+  --date-cell-sheen-stop: 70%;
+  --date-cell-sheen-x-default: 50%;
+  --date-cell-sheen-y-default: 50%;
+  --date-cell-sheen-color: color-mix(in srgb, var(--brand) 30%, transparent);
+  --date-cell-focus-bg: var(--surface-4);
+  --date-cell-disabled-opacity: 0.45;
+
+  --date-preview-min-height: 26px;
+  --date-preview-padding-top: 6px;
+  --date-preview-padding-bottom: 2px;
+  --date-preview-padding-x: 2px;
+  --date-preview-border: var(--hair);
+  --date-preview-border-width: var(--border-width);
+  --date-preview-font: var(--fs-sm);
+  --date-preview-text: var(--muted);
+  --date-preview-letter-spacing: 0.01em;
+  --date-preview-line-height: 1.45;
+
+  --date-shortcut-padding-top: 6px;
+  --date-shortcut-gap: 4px;
+  --date-shortcut-height: 24px;
+  --date-shortcut-padding-x: 8px;
+  --date-shortcut-radius: var(--r-sm);
+  --date-shortcut-font: var(--fs-sm);
+  --date-shortcut-bg: var(--surface-2);
+  --date-shortcut-bg-hover: var(--brand-soft);
+  --date-shortcut-border: var(--border);
+  --date-shortcut-border-hover: var(--brand-border);
+  --date-shortcut-text: var(--ink-2);
+  --date-shortcut-text-hover: var(--brand-strong);
+  --date-shortcut-clear-text: var(--muted);
+  --date-shortcut-clear-text-hover: var(--danger);
+  --date-shortcut-clear-border-hover: var(--danger-border);
+  --date-shortcut-clear-bg-hover: var(--danger-bg);
+  --date-shortcut-disabled-opacity: 0.45;
+  --date-shortcut-transition: var(--dur-hover);
+  --date-shortcut-transition-ease: var(--ease-std);
+
+  --date-quick-section-gap: 8px;
+  --date-quick-label-font: var(--fs-xs);
+  --date-quick-label-text: var(--faint);
+  --date-quick-label-padding-bottom: 4px;
+  --date-quick-gap: 4px;
+  --date-quick-item-height: 28px;
+  --date-quick-item-radius: var(--r-sm);
+  --date-quick-item-font: var(--fs-sm);
+  --date-quick-item-text: var(--ink-2);
+  --date-quick-item-bg-hover: var(--surface-2);
+  --date-quick-item-ring-hover: var(--focus-color);
+  --date-quick-item-selected-bg: var(--brand-soft);
+  --date-quick-item-selected-text: var(--brand-strong);
+  --date-quick-item-selected-border: var(--brand-border);
+  --date-quick-grid-columns: 4;
+
+  --date-time-padding-top: 6px;
+  --date-time-border-width: var(--border-width);
+  --date-time-gap: 6px;
+  --date-time-row-gap: 8px;
+  --date-time-label-font: var(--fs-sm);
+  --date-time-label-text: var(--muted);
+  --date-time-clock-gap: 4px;
+  --date-time-stepper-gap: 2px;
+  --date-time-step-size: 26px;
+  --date-time-step-radius: var(--r-sm);
+  --date-time-step-bg-hover: var(--surface-3);
+  --date-time-step-text: var(--muted);
+  --date-time-step-text-hover: var(--ink);
+  --date-time-step-icon-size: 12px;
+  --date-time-value-width: 30px;
+  --date-time-value-height: 28px;
+  --date-time-value-radius: var(--r-sm);
+  --date-time-value-bg: var(--surface-2);
+  --date-time-value-text: var(--ink);
+  --date-time-value-font: var(--fs-md);
+  --date-time-value-weight: 600;
+  --date-time-colon-font: var(--fs-md);
+  --date-time-colon-text: var(--faint);
+  --date-time-preset-gap: 4px;
+  --date-time-preset-height: 24px;
+  --date-time-preset-padding-x: 8px;
+  --date-time-preset-radius: var(--r-sm);
+  --date-time-preset-font: var(--fs-sm);
+  --date-time-preset-bg: var(--surface-2);
+  --date-time-preset-bg-hover: var(--brand-soft);
+  --date-time-preset-border: var(--border);
+  --date-time-preset-border-hover: var(--brand-border);
+  --date-time-preset-text: var(--ink-2);
+  --date-time-preset-text-hover: var(--brand-strong);
+  --date-time-preset-active-bg: var(--brand-soft);
+  --date-time-preset-active-border: var(--brand);
+  --date-time-preset-active-text: var(--brand-strong);
+  --date-time-confirm-height: 28px;
+  --date-time-confirm-padding-x: 12px;
+  --date-time-confirm-radius: var(--r-sm);
+  --date-time-confirm-bg: var(--brand);
+  --date-time-confirm-bg-hover: var(--brand-strong);
+  --date-time-confirm-border: var(--brand-strong);
+  --date-time-confirm-text: var(--brand-contrast);
+  --date-time-confirm-font: var(--fs-sm);
+  --date-time-confirm-font-weight: 600;
+
+  color: var(--ink);
+  background: var(--bg);
+  font-family: var(--font-ui);
+  font-synthesis: none;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 1. 原始值 · 深色青瓷调色（独立调校，非浅色反转） */
+  --raw-d-bg: #0c1513;
+  --raw-d-surface: #14201d;
+  --raw-d-surface-2: #1a2823;
+  --raw-d-surface-3: #101b18;
+  --raw-d-surface-4: #1e2f29;
+  --raw-d-border: #2a3d36;
+  --raw-d-border-strong: #3c534a;
+  --raw-d-hair: #213129;
+  --raw-d-ink: #dcebe5;
+  --raw-d-ink-2: #c2d8cf;
+  --raw-d-muted: #9db8ae;
+  --raw-d-faint: #7e998f;
+  --raw-d-brand: #4ecdb8;
+  --raw-d-brand-strong: #6fe0cb;
+  --raw-d-brand-soft: #14352e;
+  --raw-d-brand-contrast: #06251f;
+  --raw-d-brand-border: #2c5a4e;
+  --raw-d-ok: #56c08b;
+  --raw-d-ok-bg: #143024;
+  --raw-d-ok-border: #2c6b4d;
+  --raw-d-warn: #e5b04c;
+  --raw-d-warn-bg: #33270f;
+  --raw-d-warn-border: #6b5324;
+  --raw-d-danger: #f0877a;
+  --raw-d-danger-bg: #3d1f1c;
+  --raw-d-danger-border: #7a4038;
+  --raw-d-on-danger: #2a1210;
+  --raw-d-info: #6faede;
+  --raw-d-info-bg: #16304a;
+  --raw-d-info-border: #33567f;
+  --raw-d-side-bg: #0a1916;
+  --raw-d-side-hover: #123029;
+  --raw-d-side-active: #175045;
+  --raw-d-side-ink: #8fb0a6;
+  --raw-d-side-strong: #dff3ec;
+  --raw-d-side-border: #1c3a32;
+  --raw-d-reading-bg: #202a37;
+  --raw-d-reading-ink: #efe8db;
+  --raw-d-reading-border: #5b6f86;
+  --raw-d-reading-accent: #c9a56a;
+  --raw-d-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.28);
+  --raw-d-shadow-2: 0 8px 28px rgba(0, 0, 0, 0.45);
+  --raw-d-overlay: rgba(3, 8, 7, 0.62);
+
+  /* 2. 语义角色 · 深色 */
+  --bg: var(--raw-d-bg);
+  --surface: var(--raw-d-surface);
+  --surface-2: var(--raw-d-surface-2);
+  --surface-3: var(--raw-d-surface-3);
+  --surface-4: var(--raw-d-surface-4);
+  --border: var(--raw-d-border);
+  --border-strong: var(--raw-d-border-strong);
+  --hair: var(--raw-d-hair);
+  --ink: var(--raw-d-ink);
+  --ink-2: var(--raw-d-ink-2);
+  --muted: var(--raw-d-muted);
+  --faint: var(--raw-d-faint);
+  --brand: var(--raw-d-brand);
+  --brand-strong: var(--raw-d-brand-strong);
+  --brand-soft: var(--raw-d-brand-soft);
+  --brand-contrast: var(--raw-d-brand-contrast);
+  --brand-border: var(--raw-d-brand-border);
+  --focus-color: var(--raw-d-brand);
+  --ok: var(--raw-d-ok);
+  --ok-bg: var(--raw-d-ok-bg);
+  --ok-border: var(--raw-d-ok-border);
+  --warn: var(--raw-d-warn);
+  --warn-bg: var(--raw-d-warn-bg);
+  --warn-border: var(--raw-d-warn-border);
+  --danger: var(--raw-d-danger);
+  --danger-bg: var(--raw-d-danger-bg);
+  --danger-border: var(--raw-d-danger-border);
+  --on-danger: var(--raw-d-on-danger);
+  --info: var(--raw-d-info);
+  --info-bg: var(--raw-d-info-bg);
+  --info-border: var(--raw-d-info-border);
+  --side-bg: var(--raw-d-side-bg);
+  --side-hover: var(--raw-d-side-hover);
+  --side-active: var(--raw-d-side-active);
+  --side-ink: var(--raw-d-side-ink);
+  --side-strong: var(--raw-d-side-strong);
+  --side-border: var(--raw-d-side-border);
+  --reading-bg: var(--raw-d-reading-bg);
+  --reading-ink: var(--raw-d-reading-ink);
+  --reading-border: var(--raw-d-reading-border);
+  --reading-accent: var(--raw-d-reading-accent);
+  --shadow-1: var(--raw-d-shadow-1);
+  --shadow-2: var(--raw-d-shadow-2);
+  --overlay: var(--raw-d-overlay);
+
+  color: var(--ink);
+  background: var(--bg);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  color: var(--ink);
+  background: var(--bg);
+}

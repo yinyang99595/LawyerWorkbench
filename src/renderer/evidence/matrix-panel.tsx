@@ -3,6 +3,7 @@ import { Pencil, Trash2 } from 'lucide-react';
 import { DangerousActionConfirmation } from '../components/dangerous-action-confirmation';
 import { AsyncActionFeedback, useAsyncAction } from '../components/use-async-action';
 import { useDirtyRegistration, useDirtySnapshot } from '../components/unsaved-changes-guard';
+import { CustomSelect } from '../components/custom-select';
 import { RELATION_TYPES, STRENGTHS, type EvidenceRecord, type IssueEvidenceRecord, type IssueRecord } from '../../shared/evidence';
 
 type MatrixAction = (actionKey: string, operation: () => Promise<void>, successMessage: string, failureMessage: string, onMutationSuccess?: () => void) => void;
@@ -41,10 +42,10 @@ export function MatrixPanel({ caseId }: { caseId: string }): ReactElement {
     <h2>证据矩阵</h2>
     <AsyncActionFeedback feedback={feedback} isWorking={isWorking} />
     <div className="document-upload-form">
-      <select aria-label="选择争议焦点" value={issueId} onChange={(event) => setIssueId(event.target.value)}><option value="">选择争议焦点</option>{issues.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
-      <select aria-label="选择证据" value={evidenceId} onChange={(event) => setEvidenceId(event.target.value)}><option value="">选择证据</option>{evidence.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
-      <select value={relationType} onChange={(event) => setRelationType(event.target.value)}>{RELATION_TYPES.map((item) => <option key={item}>{item}</option>)}</select>
-      <select value={strength} onChange={(event) => setStrength(event.target.value)}>{STRENGTHS.map((item) => <option key={item}>{item}</option>)}</select>
+      <CustomSelect aria-label="选择争议焦点" value={issueId} options={[{ value: '', label: '选择争议焦点' }, ...issues.map((item) => ({ value: item.id, label: item.title }))]} onChange={setIssueId} />
+      <CustomSelect aria-label="选择证据" value={evidenceId} options={[{ value: '', label: '选择证据' }, ...evidence.map((item) => ({ value: item.id, label: item.title }))]} onChange={setEvidenceId} />
+      <CustomSelect aria-label="关联方向" value={relationType} options={RELATION_TYPES} onChange={setRelationType} />
+      <CustomSelect aria-label="证明力" value={strength} options={STRENGTHS} onChange={setStrength} />
       <button className="primary-button" disabled={!issueId || !evidenceId || isWorking('matrix:create')} onClick={add}>{isWorking('matrix:create') ? '正在建立…' : '建立关联'}</button>
     </div>
     {items.length === 0 ? <p className="subtle-empty">暂无证据关联。请先创建争议焦点和证据。</p> : <div className="case-table-wrap"><table className="case-table"><thead><tr><th>争议焦点</th><th>证据</th><th>方向</th><th>证明力</th><th>说明</th><th></th></tr></thead><tbody>{items.map((item) => <tr key={`${item.issueId}-${item.evidenceId}`}><td>{item.issueTitle}</td><td>{item.evidenceTitle}</td><td>{item.relationType}</td><td>{item.strength}</td><td>{item.proofDescription ?? '—'}</td><td><button className="icon-button" title="编辑关联" disabled={isWorking(`matrix:update:${item.issueId}:${item.evidenceId}`)} onClick={() => setEditing(item)}><Pencil size={16} /></button><button className="icon-button" title="删除关联" onClick={() => setPendingRemoval(item)}><Trash2 size={16} /></button></td></tr>)}</tbody></table></div>}
@@ -62,5 +63,5 @@ function EditLink({ item, close, onAction, isWorking }: { item: IssueEvidenceRec
   const draft = { relationType, strength, proofDescription, notes };
   const { dirty, markClean } = useDirtySnapshot(draft);
   useDirtyRegistration({ id: `matrix-edit:${item.issueId}:${item.evidenceId}`, dirty, saving: isWorking(actionKey), getSaving: () => isWorking(actionKey), onDiscard: close });
-  return <div className="document-upload-form"><select value={relationType} onChange={(event) => setRelationType(event.target.value as typeof item.relationType)}>{RELATION_TYPES.map((value) => <option key={value}>{value}</option>)}</select><select value={strength} onChange={(event) => setStrength(event.target.value as typeof item.strength)}>{STRENGTHS.map((value) => <option key={value}>{value}</option>)}</select><input value={proofDescription} onChange={(event) => setProofDescription(event.target.value)} placeholder="证明说明" /><input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="备注" /><button className="primary-button" data-save disabled={isWorking(actionKey)} onClick={() => onAction(actionKey, async () => { await window.lawyerWorkbench.evidence.updateLink({ ...item, relationType, strength, proofDescription, notes }); }, '证据关联已保存。', '保存证据关联失败，请稍后重试。', () => { markClean(draft); close(); })}>{isWorking(actionKey) ? '正在保存…' : '保存关联'}</button></div>;
+  return <div className="document-upload-form"><CustomSelect aria-label="编辑关联方向" value={relationType} options={RELATION_TYPES} onChange={(value) => setRelationType(value as typeof item.relationType)} /><CustomSelect aria-label="编辑证明力" value={strength} options={STRENGTHS} onChange={(value) => setStrength(value as typeof item.strength)} /><input value={proofDescription} onChange={(event) => setProofDescription(event.target.value)} placeholder="证明说明" /><input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="备注" /><button className="primary-button" data-save disabled={isWorking(actionKey)} onClick={() => onAction(actionKey, async () => { await window.lawyerWorkbench.evidence.updateLink({ ...item, relationType, strength, proofDescription, notes }); }, '证据关联已保存。', '保存证据关联失败，请稍后重试。', () => { markClean(draft); close(); })}>{isWorking(actionKey) ? '正在保存…' : '保存关联'}</button></div>;
 }

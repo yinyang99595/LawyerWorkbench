@@ -4,6 +4,7 @@ import { CASE_STATUSES, type CaseListRequest, type CaseListResult, type CaseReco
 import { usePageState } from '../components/page-state';
 import { AsyncActionFeedback, useAsyncAction } from '../components/use-async-action';
 import { DangerousActionConfirmation } from '../components/dangerous-action-confirmation';
+import { CustomSelect } from '../components/custom-select';
 import { StatusBadge } from './status-badge';
 
 interface CaseTableProps {
@@ -205,9 +206,9 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
     </div>
     <div className="list-toolbar">
       <form className="case-search" onSubmit={submitSearch}><input value={queryDraft} onChange={(event) => setQueryDraft(event.target.value)} placeholder="搜索案件名称、案号或法院" aria-label="搜索案件表格" /><button type="submit">搜索</button></form>
-      <select value={request.status ?? ''} aria-label="案件状态筛选" onChange={(event) => { setRequest((current) => ({ ...current, status: (event.target.value || undefined) as CaseStatus | undefined, offset: 0 })); setColumnSort(undefined); }}><option value="">全部状态</option>{CASE_STATUSES.map((status) => <option key={status}>{status}</option>)}</select>
-      <select value={request.caseType ?? ''} aria-label="案件类型筛选" onChange={(event) => setRequest((current) => ({ ...current, caseType: event.target.value || undefined, offset: 0 }))}><option value="">全部类型</option>{['民事', '刑事', '行政', '执行', '非诉', '合同', '婚姻家庭', '劳动', '交通', '公司', '其他'].map((type) => <option key={type}>{type}</option>)}</select>
-      <select value={request.scope} aria-label="案件范围" onChange={(event) => setRequest((current) => ({ ...current, scope: event.target.value as CaseListRequest['scope'], offset: 0 }))}><option value="active">当前案件</option><option value="archived">已归档</option><option value="deleted">已删除</option><option value="all">全部范围</option></select>
+      <CustomSelect value={request.status ?? ''} aria-label="案件状态筛选" options={[{ value: '', label: '全部状态' }, ...CASE_STATUSES]} onChange={(status) => { setRequest((current) => ({ ...current, status: (status || undefined) as CaseStatus | undefined, offset: 0 })); setColumnSort(undefined); }} />
+      <CustomSelect value={request.caseType ?? ''} aria-label="案件类型筛选" options={[{ value: '', label: '全部类型' }, ...['民事', '刑事', '行政', '执行', '非诉', '合同', '婚姻家庭', '劳动', '交通', '公司', '其他'].map((type) => ({ value: type, label: type }))]} onChange={(caseType) => setRequest((current) => ({ ...current, caseType: caseType || undefined, offset: 0 }))} />
+      <CustomSelect value={request.scope} aria-label="案件范围" options={[{ value: 'active', label: '当前案件' }, { value: 'archived', label: '已归档' }, { value: 'deleted', label: '已删除' }, { value: 'all', label: '全部范围' }]} onChange={(scope) => setRequest((current) => ({ ...current, scope: scope as CaseListRequest['scope'], offset: 0 }))} />
       <button type="button" className="text-button" onClick={() => { setQueryDraft(''); setRequest({ ...emptyRequest, limit: request.limit }); setColumnSort(undefined); }}>清空筛选</button>
     </div>
     {chips.length > 0 && <div className="filter-chips" aria-label="已应用筛选">
@@ -228,7 +229,7 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
       <button type="button" className="secondary-button" disabled={bulkBusy} onClick={() => void bulk(record => window.lawyerWorkbench.cases.archive(record.id), '已归档')}><Archive size={15} /> 归档</button>
       <button type="button" className="secondary-button" disabled={bulkBusy} onClick={() => void bulk(record => window.lawyerWorkbench.cases.unarchive(record.id), '已取消归档')}><ArchiveRestore size={15} /> 取消归档</button>
       <label className="inline-select">批量状态
-        <select aria-label="批量状态" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value as CaseStatus)}>{CASE_STATUSES.map((status) => <option key={status}>{status}</option>)}</select>
+        <CustomSelect aria-label="批量状态" value={bulkStatus} options={CASE_STATUSES} onChange={(status) => setBulkStatus(status as CaseStatus)} />
       </label>
       <button type="button" className="secondary-button" disabled={bulkBusy} onClick={() => void bulk(record => window.lawyerWorkbench.cases.setStatus(record.id, bulkStatus), '已更新状态')}>应用状态</button>
       <button type="button" className="danger-button" disabled={bulkBusy} onClick={() => setPendingDelete(selectedRecords)}><Trash2 size={15} /> 删除</button>

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { CasePicker } from '../components/case-picker';
+import { pickSelectOption } from '../test-utils/custom-select';
 
 vi.mock('../dashboard/case-dashboard', () => ({ CaseDashboardView: () => null }));
 vi.mock('../cases/case-detail', () => ({
@@ -100,15 +101,19 @@ it('pages past 100 and searches by case number without stale responses', async (
     { ...record, id: String(offset), caseNumber: query || String(offset + 1) }
   ] }));
   render(<CasePicker label="案件选择" value="" onChange={change} />);
+  const picker = screen.getByRole('combobox', { name: '案件选择' });
   await userEvent.click(await screen.findByText('下一页案件'));
-  await screen.findByText(/合同纠纷 · 51/);
+  await userEvent.click(picker);
+  expect(await screen.findByRole('option', { name: /合同纠纷 · 51/ })).toBeTruthy();
   await userEvent.click(screen.getByText('下一页案件'));
-  await screen.findByText(/合同纠纷 · 101/);
-  await userEvent.selectOptions(screen.getByLabelText('案件选择'), '100');
+  await userEvent.click(picker);
+  expect(await screen.findByRole('option', { name: /合同纠纷 · 101/ })).toBeTruthy();
+  await pickSelectOption(picker, '合同纠纷 · 101');
   expect(change).toHaveBeenCalledWith('100');
   await userEvent.type(screen.getByPlaceholderText('案件名称或案号'), '民初88');
   await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ query: '民初88', offset: 0 })));
-  expect(await screen.findByText(/合同纠纷 · 民初88/)).toBeTruthy();
+  await userEvent.click(picker);
+  expect(await screen.findByRole('option', { name: /合同纠纷 · 民初88/ })).toBeTruthy();
 });
 
 it.each([['已归档', 'archived'], ['已删除', 'deleted'], ['当前案件', 'active']])('clears compound filters within %s', async (label, scope) => {
@@ -117,7 +122,7 @@ it.each([['已归档', 'archived'], ['已删除', 'deleted'], ['当前案件', '
   await userEvent.click(screen.getByRole('button', { name: '案件' }));
   await userEvent.click(screen.getByRole('button', { name: new RegExp('^' + label) }));
   await userEvent.type(screen.getByPlaceholderText(/搜索名称 \/ 案号 \/ 法院/), '合同{Enter}');
-  await userEvent.selectOptions(screen.getAllByRole('combobox')[0], '审理中');
+  await pickSelectOption(screen.getAllByRole('combobox')[0], /^审理中/);
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ query: '合同', status: '审理中', scope }));
   await userEvent.click(screen.getByText('清空筛选'));
   expect(list).toHaveBeenLastCalledWith({ query: '', scope, sortBy: 'updatedAt', sortDirection: 'desc', offset: 0, limit: 50 });

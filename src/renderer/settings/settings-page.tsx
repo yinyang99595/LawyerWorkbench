@@ -1,15 +1,41 @@
 import { type ReactElement, useEffect, useState } from 'react';
 import { UpdatePanel } from '../components/update-panel';
-import { DatabaseBackup, Save, Settings } from 'lucide-react';
-import type { AppConfiguration, BackupSummary } from '../../shared/settings';
+import { CustomSelect } from '../components/custom-select';
+import { useOptionalTheme, useThemeControllerState, type ThemeController, type ThemePreference } from '../theme/theme-state';
+import { DatabaseBackup, Settings } from 'lucide-react';
+import type { BackupSummary } from '../../shared/settings';
+
+interface SettingsPageProps {
+  onChoice?: () => void;
+  available?: string;
+  onRead?: (kind: 'greeting' | 'notice') => void;
+}
+
+const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' }
+];
 
 function dataError(reason: unknown): string {
   const message = reason instanceof Error ? reason.message.split('Error: ').pop() : undefined;
   return message && /^[\u4e00-\u9fa5，。、；]+$/.test(message) ? message : '操作失败，请检查备份文件、磁盘空间和权限。';
 }
 
-export function SettingsPage({ onRead, onChoice, available }: { onChoice?: () => void; available?: string; onRead?: (kind: 'greeting' | 'notice') => void }): ReactElement {
-  const [configuration, setConfiguration] = useState<AppConfiguration>();
+export function SettingsPage(props: SettingsPageProps): ReactElement {
+  const sharedTheme = useOptionalTheme();
+  return sharedTheme
+    ? <SettingsPageContent {...props} theme={sharedTheme} />
+    : <StandaloneSettingsPage {...props} />;
+}
+
+function StandaloneSettingsPage(props: SettingsPageProps): ReactElement {
+  const theme = useThemeControllerState();
+  return <SettingsPageContent {...props} theme={theme} />;
+}
+
+function SettingsPageContent({ onRead, onChoice, available, theme }: SettingsPageProps & { theme: ThemeController }): ReactElement {
+  const [loaded, setLoaded] = useState(false);
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
   const [operation, setOperation] = useState<'backup' | 'restore'>();
@@ -20,18 +46,15 @@ export function SettingsPage({ onRead, onChoice, available }: { onChoice?: () =>
     void window.lawyerWorkbench.settings.activity?.().then(({ backupAt }) => {
       if (backupAt) setLastBackup(current => current ?? new Date(backupAt).toLocaleString('zh-CN'));
     }).catch(() => setError('无法读取上次备份时间，请检查工作区权限。'));
-    void window.lawyerWorkbench.settings.get().then(setConfiguration).catch(() => setError('设置加载失败，请重新启动应用后重试。'));
+    void window.lawyerWorkbench.settings.get().then(() => setLoaded(true)).catch(() => setError('设置加载失败，请重新启动应用后重试。'));
   }, []);
 
-  const save = async () => {
-    if (!configuration) return;
+  const changeTheme = async (next: ThemePreference) => {
     setWorking(true); setError(undefined); setMessage(undefined);
     try {
-      const updated = await window.lawyerWorkbench.settings.update({ theme: configuration.theme });
-      setConfiguration(updated);
-      document.documentElement.dataset.theme = updated.theme;
-      setMessage('设置已保存。');
-    } catch { setError('设置保存失败，请稍后重试。'); } finally { setWorking(false); }
+      await theme.setPreference(next);
+      setMessage('主题已保存。');
+    } catch { setError('主题保存失败，请稍后重试。'); } finally { setWorking(false); }
   };
 
   const createBackup = async () => {
@@ -53,7 +76,18 @@ export function SettingsPage({ onRead, onChoice, available }: { onChoice?: () =>
 
   return <section className="case-list-page"><div className="page-heading"><div><p className="eyebrow">应用与数据</p><h1>设置</h1></div></div>
     {error && <p className="form-error">{error}</p>}{message && <p className="subtle-empty">{message}</p>}
-    {!configuration ? <p className="table-message">正在加载设置...</p> : <><section className="form-section"><div className="section-title"><h2><Settings size={17} /> 常规</h2></div><label className="field">主题<select aria-label="应用主题" value={configuration.theme} disabled={working} onChange={(event) => setConfiguration({ ...configuration, theme: event.target.value as AppConfiguration['theme'] })}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><div><button type="button" className="primary-button" disabled={working} onClick={() => void save()}><Save size={16} /> 保存设置</button></div></section>
+    {!loaded ? <p className="table-message">正在加载设置...</p> : <><section className="form-section"><div className="section-title"><h2><Settings size={17} /> 常规</h2></div>
+      <label className="field">主题
+        <CustomSelect
+          className="settings-theme-select"
+          aria-label="应用主题"
+          value={theme.preference}
+          options={THEME_OPTIONS}
+          disabled={working}
+          onChange={(next) => { void changeTheme(next as ThemePreference); }}
+        />
+      </label>
+      <p className="subtle-empty">主题选择会立即生效并同步到顶栏切换按钮；“跟随系统”会随系统深浅色自动切换。</p></section>
       <section className="form-section"><div className="section-title"><h2><DatabaseBackup size={17} /> 数据备份</h2></div><p className="subtle-empty">备份会包含本地数据库、受控文件和应用配置，并保存在当前用户的数据目录。普通 ZIP 备份未经加密，请妥善保管；软件不会自动上传或分享备份。</p>
         {lastBackup && <p>上次成功备份时间：{lastBackup}</p>}
         {operation && <p role="status">{operation === 'backup' ? '正在创建并校验备份…' : '正在处理恢复请求，请勿关闭应用…'}</p>}

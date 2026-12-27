@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CaseRecord } from '../../shared/cases';
+import { CustomSelect } from './custom-select';
 import { usePageState } from './page-state';
 
 interface Props {
@@ -49,10 +50,18 @@ export function CasePicker({ label, value, onChange, optional }: Props) {
   return <div className="case-picker">
     <input aria-label="按案件名称或案号搜索" placeholder="案件名称或案号" maxLength={200} value={query}
       onChange={event => { setQuery(event.target.value); setOffset(0); }} />
-    <select aria-label={label} value={value} onChange={event => onChange(event.target.value)}>
-      <option value="">{optional ? '不关联案件' : '请选择案件'}</option>
-      {options.map(item => <option key={item.id} value={item.id}>{item.caseName}{item.caseNumber && ' · ' + item.caseNumber}</option>)}
-    </select>
+    <CustomSelect
+      aria-label={label}
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: '', label: optional ? '不关联案件' : '请选择案件' },
+        ...options.map(item => ({
+          value: item.id,
+          label: `${item.caseName}${item.caseNumber ? ' · ' + item.caseNumber : ''}`
+        }))
+      ]}
+    />
     {offset > 0 && <button type="button" onClick={() => setOffset(offset - limit)}>上一页案件</button>}
     {offset + limit < total && <button type="button" onClick={() => setOffset(offset + limit)}>下一页案件</button>}
     {error ? <span role="alert">无法加载案件，请重试。</span> : total === 0 && query && <small>暂无匹配案件</small>}

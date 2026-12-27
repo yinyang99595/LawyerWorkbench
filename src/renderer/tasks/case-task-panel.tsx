@@ -3,6 +3,7 @@ import { Check, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { TaskRecord } from '../../shared/tasks';
 import { AsyncActionFeedback, useAsyncAction } from '../components/use-async-action';
 import { DangerousActionConfirmation } from '../components/dangerous-action-confirmation';
+import { CustomDatePicker } from '../components/custom-date-picker';
 
 interface CaseTaskPanelProps { caseId: string; targetId?: string; }
 
@@ -95,7 +96,7 @@ export function CaseTaskPanel({ caseId, targetId }: CaseTaskPanelProps): ReactEl
     <form className="task-quick-add" onSubmit={submit}>
       <input aria-label="新建跟进任务" placeholder="输入跟进任务,回车创建" value={draft} maxLength={200}
         onChange={(event) => { const v = event.target.value; setDraft(v); if (v || dueDraft) taskDraftStore.set(caseId, { title: v, due: dueDraft }); else taskDraftStore.delete(caseId); }} onKeyDown={draftKeyDown} />
-      <input aria-label="任务截止日期" type="date" value={dueDraft} onChange={(event) => { const v = event.target.value; setDueDraft(v); if (draft || v) taskDraftStore.set(caseId, { title: draft, due: v }); else taskDraftStore.delete(caseId); }} title="可选:设置截止日期后将出现在首页到期事项" />
+      <CustomDatePicker aria-label="任务截止日期" value={dueDraft} placeholder="截止日期（可选）" onChange={(value) => { setDueDraft(value); if (draft || value) taskDraftStore.set(caseId, { title: draft, due: value }); else taskDraftStore.delete(caseId); }} title="可选:设置截止日期后将出现在首页到期事项" />
       <button type="submit" className="primary-button" disabled={isWorking('task:create')}>{isWorking('task:create') ? '正在创建…' : <><Plus size={16} /> 新建任务</>}</button>
     </form>
     {tasks.length === 0 ? <p className="subtle-empty">暂无任务。可在上方就地创建跟进任务。</p> : <ul className="case-task-list">

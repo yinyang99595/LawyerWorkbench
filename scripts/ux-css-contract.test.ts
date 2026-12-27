@@ -10,7 +10,10 @@ import { describe, expect, it } from 'vitest';
 const cssPath = process.env.PLW_CSS_UNDER_TEST
   ? resolve(process.env.PLW_CSS_UNDER_TEST)
   : resolve(process.cwd(), 'src/renderer/styles.css');
-const styles = readFileSync(cssPath, 'utf8');
+const tokensPath = resolve(process.cwd(), 'src/renderer/tokens.css');
+const styles = process.env.PLW_CSS_UNDER_TEST
+  ? readFileSync(cssPath, 'utf8')
+  : `${readFileSync(tokensPath, 'utf8')}\n${readFileSync(cssPath, 'utf8')}`;
 
 function declarationsFor(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -71,6 +74,17 @@ function token(block: string, name: string): string {
   return (match?.[1] ?? '').trim();
 }
 
+/** 语义令牌允许引用原始值令牌，计算对比度前解析 var() 链。 */
+function resolveToken(block: string, name: string): string {
+  let value = token(block, name);
+  for (let depth = 0; depth < 8 && value.startsWith('var('); depth += 1) {
+    const ref = /^var\(\s*(--[^)\s]+)\s*\)$/.exec(value);
+    if (!ref) break;
+    value = token(block, ref[1] ?? '');
+  }
+  return value;
+}
+
 function parseHex(value: string): [number, number, number] {
   const hex = value.replace('#', '').trim();
   const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex;
@@ -98,8 +112,8 @@ describe('T008-R2 收口契约', () => {
   it('选中案件卡片的辅助文字使用 --muted,浅色/深色对比度均 >= 4.5', () => {
     const selectedMeta = declarationsFor('.rail-card.selected .rail-card-meta');
     expect(selectedMeta).toMatch(/color:\s*var\(--muted\)/);
-    const lightRatio = contrast(token(root, '--muted'), token(root, '--brand-soft'));
-    const darkRatio = contrast(token(dark, '--muted'), token(dark, '--brand-soft'));
+    const lightRatio = contrast(resolveToken(root, '--muted'), resolveToken(root, '--brand-soft'));
+    const darkRatio = contrast(resolveToken(dark, '--muted'), resolveToken(dark, '--brand-soft'));
     expect(lightRatio).toBeGreaterThanOrEqual(4.5);
     expect(darkRatio).toBeGreaterThanOrEqual(4.5);
   });
@@ -129,6 +143,137 @@ describe('T008-R2 收口契约', () => {
 
   it('案件 rail 的状态下拉独占一行,清空筛选与类型筛选同行', () => {
     expect(declarationsFor('.rail-type-row')).toMatch(/display:\s*grid/);
-    expect(declarationsFor('.rail-type-row select:first-of-type')).toMatch(/grid-column:\s*1 \/ -1/);
+    expect(declarationsFor('.rail-type-row > .rail-select-status')).toMatch(/grid-column:\s*1 \/ -1/);
+  });
+
+  it('主题令牌不使用 prefers-color-scheme 媒体查询覆盖 :root,显式主题不会被系统主题串色', () => {
+    expect(styles).not.toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)/);
+    expect(declarationsFor('[data-theme="dark"]')).toContain('--raw-d-bg:');
+    expect(declarationsFor('[data-theme="dark"]')).toContain('--bg:');
+    expect(declarationsFor(':root')).toContain('--dur-ink:');
+    expect(declarationsFor(':root')).toContain('--select-popover-max-height:');
+    expect(declarationsFor(':root')).toContain('--z-popover:');
+  });
+
+  it('主题按钮与自定义选择控件规则全部引用令牌,并具备浮层定位与焦点/禁用/错误态', () => {
+    expect(declarationsFor('.theme-toggle')).toMatch(/var\(--theme-toggle-size\)/);
+    expect(declarationsFor('.theme-toggle:focus-visible')).toMatch(/var\(--focus-color\)/);
+    const popover = declarationsFor('.custom-select-popover');
+    expect(popover).toMatch(/position:\s*fixed/);
+    expect(popover).toMatch(/z-index:\s*var\(--z-popover\)/);
+    expect(declarationsFor('.custom-select-trigger:focus-visible')).toMatch(/var\(--focus-color\)/);
+    expect(declarationsFor('.custom-select-trigger[aria-invalid="true"]')).toMatch(/var\(--select-border-invalid\)/);
+    expect(declarationsFor('.custom-select-trigger:disabled')).toMatch(/var\(--select-bg-disabled\)/);
+    expect(declarationsFor('.custom-select-option[aria-selected="true"]')).toMatch(/var\(--select-option-selected-bg\)/);
+    const start = styles.indexOf('顶栏集中式主题切换');
+    const end = styles.indexOf('自定义选择控件');
+    const newRules = start >= 0 ? styles.slice(start, end > start ? end : undefined) : '';
+    expect(newRules.length).toBeGreaterThan(0);
+    expect(newRules).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+
+  it('CustomDatePicker:--date-* 组件令牌存在并引用语义角色', () => {
+    const root = declarationsFor(':root');
+    for (const tokenName of [
+      '--date-trigger-height-md:',
+      '--date-trigger-border-focus:',
+      '--date-popover-width:',
+      '--date-popover-gap:',
+      '--date-viewport-margin:',
+      '--date-cell-size:',
+      '--date-cell-hover-scale:',
+      '--date-cell-sheen-opacity:',
+      '--date-cell-sheen-radius:',
+      '--date-preview-font:',
+      '--date-shortcut-gap:',
+      '--date-quick-item-height:',
+      '--date-time-row-gap:',
+      '--date-duration-open:',
+      '--date-duration-close:'
+    ]) {
+      expect(root).toContain(tokenName);
+    }
+    expect(root).toMatch(/--date-focus-outline:\s*var\(--focus-color\)/);
+    expect(root).toMatch(/--date-cell-ring-hover:\s*var\(--focus-color\)/);
+    expect(root).toMatch(/--date-cell-selected-bg:\s*var\(--brand\)/);
+    expect(root).toMatch(/--date-cell-selected-text:\s*var\(--brand-contrast\)/);
+  });
+
+  it('CustomDatePicker:浮层定位、焦点/已选/悬停态、减少动效与新规则无硬编码色值', () => {
+    const popover = declarationsFor('.custom-date-popover');
+    expect(popover).toMatch(/position:\s*fixed/);
+    expect(popover).toMatch(/z-index:\s*var\(--z-popover\)/);
+    expect(popover).toMatch(/animation:\s*custom-date-in\s+var\(--date-duration-open\)/);
+    expect(declarationsFor('.custom-date-popover[data-placement="top"]')).toMatch(/animation-name:\s*custom-date-in-top/);
+    expect(declarationsFor('.custom-date-popover[data-closing="true"]')).toMatch(/var\(--date-duration-close\)/);
+
+    const dayHover = '.custom-date-day:hover:not(:disabled):not([aria-disabled="true"])';
+    expect(declarationsFor(dayHover)).toMatch(/var\(--date-cell-bg-hover\)/);
+    expect(declarationsFor(dayHover)).toMatch(/var\(--date-cell-ring-hover\)/);
+    expect(declarationsFor(dayHover)).toMatch(/scale\(var\(--date-cell-hover-scale\)\)/);
+    expect(declarationsFor('.custom-date-day:focus-visible')).toMatch(/var\(--date-focus-outline\)/);
+    expect(declarationsFor('.custom-date-day[aria-selected="true"]')).toMatch(/var\(--date-cell-selected-bg\)/);
+    expect(declarationsFor('.custom-date-day[aria-selected="true"]')).toMatch(/var\(--date-cell-selected-text\)/);
+    expect(declarationsFor('.custom-date-day[data-today="true"]::before')).toMatch(/var\(--date-cell-today-dot\)/);
+    expect(styles).toMatch(/@media \(hover: hover\)\s*\{\s*\.custom-date-day:hover/);
+
+    expect(styles).not.toContain('.date-shortcuts');
+    const dateStart = styles.indexOf('自定义日期 / 日期时间选择器');
+    const dateRules = dateStart >= 0 ? styles.slice(dateStart, styles.indexOf('@media (prefers-reduced-motion: reduce)', dateStart)) : '';
+    expect(dateRules.length).toBeGreaterThan(0);
+    expect(dateRules).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(dateRules).not.toMatch(/\b(?:rgb|rgba|hsl|hsla)\(/);
+
+    const reducedStart = styles.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+    const reducedBlock = styles.slice(reducedStart);
+    expect(reducedBlock).toContain('.custom-date-popover');
+    expect(reducedBlock).toMatch(/animation:\s*none\s*!important/);
+    expect(reducedBlock).toMatch(/\.custom-date-day:hover[^{]*\{[^}]*transform:\s*none\s*!important/);
+    expect(reducedBlock).toMatch(/\.custom-date-day::after[^{]*\{[^}]*opacity:\s*0\s*!important/);
+  });
+});
+
+/* ===== 0.2.5 收口契约:工具栏布局 / 专用创建栅格 / 主题下拉收窄 / 状态下拉高度 ===== */
+describe('0.2.5 收口契约', () => {
+  it('日历标题栏右侧按钮组为横排 flex，月份按钮不再竖排', () => {
+    const tools = declarationsFor('.section-title > div');
+    expect(tools).toMatch(/display:\s*flex/);
+    expect(tools).toMatch(/align-items:\s*center/);
+    expect(tools).toMatch(/gap:/);
+  });
+
+  it('任务与日历创建区拆出专用栅格样式，不再借用 document-upload-form', () => {
+    expect(declarationsFor('.task-create-form')).toMatch(/display:\s*grid/);
+    expect(declarationsFor('.task-create-form')).toMatch(/grid-template-columns:/);
+    expect(declarationsFor('.calendar-create-form')).toMatch(/display:\s*grid/);
+    expect(declarationsFor('.calendar-create-form')).toMatch(/grid-template-columns:/);
+    expect(styles).toMatch(/\.task-create-form \.case-picker[^{]*\{[^}]*display:\s*grid/);
+    expect(styles).toMatch(/\.task-create-form \.case-picker[^{]*\{[^}]*grid-template-columns:/);
+    expect(styles).toMatch(/\.task-create-form > \.custom-date[\s\S]*?width:\s*100%/);
+  });
+
+  it('设置页主题下拉收窄最大宽度，避免展开后遮挡下方设置区', () => {
+    const rule = declarationsFor('.field > .custom-select.settings-theme-select');
+    expect(rule).toMatch(/max-width:\s*260px/);
+    expect(rule).toMatch(/width:\s*100%/);
+  });
+
+  it('下拉浮层最大高度可完整容纳案件 rail 的 9 项状态（全部状态 + 8 个状态）', () => {
+    const root = declarationsFor(':root');
+    const tokenValue = (name: string) => Number.parseFloat(new RegExp(`${name}:\\s*([^;]+);`).exec(root)?.[1] ?? 'NaN');
+    const maxHeight = tokenValue('--select-popover-max-height');
+    const optionHeight = tokenValue('--select-option-height');
+    const padding = tokenValue('--select-popover-padding');
+    expect(Number.isFinite(maxHeight)).toBe(true);
+    expect(Number.isFinite(optionHeight)).toBe(true);
+    expect(Number.isFinite(padding)).toBe(true);
+    expect(maxHeight).toBeGreaterThanOrEqual(9 * optionHeight + padding * 2 + 2);
+  });
+
+  it('CustomSelect 浮层按内容放宽并受视口宽度约束，不溢出屏幕', () => {
+    const popover = declarationsFor('.custom-select-popover');
+    expect(popover).toMatch(/position:\s*fixed/);
+    // 宽度上限与内容放宽由组件内联样式按视口边距计算（max-width / width: max-content），此处锁定组件测试覆盖。
+    expect(readFileSync(resolve(process.cwd(), 'src/renderer/components/custom-select.tsx'), 'utf8')).toMatch(/width:\s*'max-content'/);
   });
 });

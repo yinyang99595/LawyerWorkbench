@@ -1,0 +1,214 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
+import type { AppConfiguration } from '../../shared/settings';
+
+export type ThemePreference = AppConfiguration['theme'];
+export type EffectiveTheme = 'light' | 'dark';
+
+export interface ThemeController {
+  /** 持久化的用户偏好：跟随系统 / 浅色 / 深色 */
+  preference: ThemePreference;
+  /** 当前实际生效主题（system 已按 matchMedia 解析为 light 或 dark） */
+  effectiveTheme: EffectiveTheme;
+  setPreference(next: ThemePreference): Promise<void>;
+  toggleTheme(origin?: { x: number; y: number }): Promise<void>;
+}
+
+const DARK_QUERY = '(prefers-color-scheme: dark)';
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+export const ThemeContext = createContext<ThemeController | null>(null);
+
+function isThemePreference(value: unknown): value is ThemePreference {
+  return value === 'system' || value === 'light' || value === 'dark';
+}
+
+function darkMediaQuery(): MediaQueryList | undefined {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+  return window.matchMedia(DARK_QUERY);
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+/** 将持久化偏好解析为当前实际生效主题。 */
+export function resolveEffectiveTheme(preference: ThemePreference): EffectiveTheme {
+  if (preference === 'light' || preference === 'dark') return preference;
+  return darkMediaQuery()?.matches ? 'dark' : 'light';
+}
+
+function applyThemeAttribute(theme: EffectiveTheme): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.theme = theme;
+}
+
+function clearInkVariables(): void {
+  if (typeof document === 'undefined') return;
+  const style = document.documentElement.style;
+  style.removeProperty('--theme-ink-x');
+  style.removeProperty('--theme-ink-y');
+  style.removeProperty('--theme-ink-radius');
+}
+
+function viewportSize(): { width: number; height: number } {
+  if (typeof window === 'undefined') return { width: 0, height: 0 };
+  return {
+    width: window.innerWidth || document.documentElement.clientWidth || 0,
+    height: window.innerHeight || document.documentElement.clientHeight || 0
+  };
+}
+
+/** 从圆心到视口最远角的半径，保证扩散圆覆盖整个视口。 */
+export function inkRadius(x: number, y: number, width: number, height: number): number {
+  return Math.hypot(Math.max(x, width - x), Math.max(y, height - y));
+}
+
+/**
+ * 主题控制器状态：ThemeProvider 在应用根部使用；设置页独立渲染（测试/单页）
+ * 时也通过同一实现获得一致的加载、持久化与回滚行为。
+ */
+export function useThemeControllerState(): ThemeController {
+  const [preference, setPreferenceState] = useState<ThemePreference>('system');
+  const [effectiveTheme, setEffectiveThemeState] = useState<EffectiveTheme>(() => resolveEffectiveTheme('system'));
+  const preferenceRef = useRef<ThemePreference>('system');
+  const effectiveRef = useRef<EffectiveTheme>(effectiveTheme);
+
+  const commitTheme = useCallback((nextPreference: ThemePreference): EffectiveTheme => {
+    const nextEffective = resolveEffectiveTheme(nextPreference);
+    preferenceRef.current = nextPreference;
+    effectiveRef.current = nextEffective;
+    setPreferenceState(nextPreference);
+    setEffectiveThemeState(nextEffective);
+    applyThemeAttribute(nextEffective);
+    return nextEffective;
+  }, []);
+
+  // 初次挂载：先按系统外观落一个明确主题，再读取已持久化偏好。
+  useEffect(() => {
+    applyThemeAttribute(resolveEffectiveTheme(preferenceRef.current));
+    let active = true;
+    const settingsApi = window.lawyerWorkbench?.settings;
+    if (!settingsApi?.get) {
+      commitTheme('system');
+      return () => { active = false; };
+    }
+    void settingsApi.get().then((configuration) => {
+      if (!active) return;
+      commitTheme(isThemePreference(configuration?.theme) ? configuration.theme : 'system');
+    }).catch(() => { if (active) applyThemeAttribute(resolveEffectiveTheme(preferenceRef.current)); });
+    return () => { active = false; };
+  }, [commitTheme]);
+
+  // 偏好为 system 时，跟随操作系统外观变化实时更新生效主题。
+  useEffect(() => {
+    const media = darkMediaQuery();
+    if (!media || typeof media.addEventListener !== 'function') return undefined;
+    const onChange = () => {
+      if (preferenceRef.current !== 'system') return;
+      const nextEffective: EffectiveTheme = media.matches ? 'dark' : 'light';
+      effectiveRef.current = nextEffective;
+      setEffectiveThemeState(nextEffective);
+      applyThemeAttribute(nextEffective);
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  const persist = useCallback(async (next: ThemePreference): Promise<void> => {
+    const settingsApi = window.lawyerWorkbench?.settings;
+    if (!settingsApi?.update) throw new Error('主题设置接口不可用');
+    await settingsApi.update({ theme: next });
+  }, []);
+
+  const rollback = useCallback((previousPreference: ThemePreference, previousEffective: EffectiveTheme) => {
+    const restoredEffective = resolveEffectiveTheme(previousPreference);
+    preferenceRef.current = previousPreference;
+    effectiveRef.current = restoredEffective;
+    setPreferenceState(previousPreference);
+    setEffectiveThemeState(restoredEffective);
+    applyThemeAttribute(previousEffective);
+  }, []);
+
+  const setPreference = useCallback(async (next: ThemePreference): Promise<void> => {
+    const previousPreference = preferenceRef.current;
+    const previousEffective = effectiveRef.current;
+    commitTheme(next);
+    try {
+      await persist(next);
+    } catch (error) {
+      if (preferenceRef.current === next) rollback(previousPreference, previousEffective);
+      throw error;
+    }
+  }, [commitTheme, persist, rollback]);
+
+  const toggleTheme = useCallback(async (origin?: { x: number; y: number }): Promise<void> => {
+    const currentEffective = resolveEffectiveTheme(preferenceRef.current);
+    const previousPreference = preferenceRef.current;
+    const previousEffective = effectiveRef.current;
+    const nextPreference: ThemePreference = currentEffective === 'dark' ? 'light' : 'dark';
+    const nextEffective: EffectiveTheme = nextPreference;
+
+    const commitNext = () => {
+      preferenceRef.current = nextPreference;
+      effectiveRef.current = nextEffective;
+      setPreferenceState(nextPreference);
+      setEffectiveThemeState(nextEffective);
+      applyThemeAttribute(nextEffective);
+    };
+
+    const canAnimate = typeof document.startViewTransition === 'function' && !prefersReducedMotion();
+    let cancelled = false;
+    if (canAnimate) {
+      const { width, height } = viewportSize();
+      const x = origin?.x ?? width / 2;
+      const y = origin?.y ?? height / 2;
+      const radius = inkRadius(x, y, width, height);
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--theme-ink-x', `${x}px`);
+      rootStyle.setProperty('--theme-ink-y', `${y}px`);
+      rootStyle.setProperty('--theme-ink-radius', `${radius}px`);
+      try {
+        const transition = document.startViewTransition(() => {
+          if (!cancelled) commitNext();
+        });
+        const finish = () => clearInkVariables();
+        void transition.finished.then(finish, finish);
+      } catch {
+        clearInkVariables();
+        commitNext();
+      }
+    } else {
+      commitNext();
+    }
+
+    try {
+      await persist(nextPreference);
+    } catch (error) {
+      cancelled = true;
+      clearInkVariables();
+      if (preferenceRef.current === nextPreference) rollback(previousPreference, previousEffective);
+      throw error;
+    }
+  }, [persist, rollback]);
+
+  return useMemo(() => ({ preference, effectiveTheme, setPreference, toggleTheme }), [preference, effectiveTheme, setPreference, toggleTheme]);
+}
+
+export function useOptionalTheme(): ThemeController | null {
+  return useContext(ThemeContext);
+}
+
+export function useTheme(): ThemeController {
+  const controller = useContext(ThemeContext);
+  if (!controller) throw new Error('useTheme 必须在 ThemeProvider 内使用');
+  return controller;
+}

@@ -4,6 +4,7 @@ import { Archive, Plus, Search, Trash2 } from 'lucide-react';
 import { CLIENT_TYPES, type ClientListRequest, type ClientListResult, type ClientRecord } from '../../shared/clients';
 import { toActionableMessage } from '../../shared/errors';
 import { LoadingAnnouncement, SkeletonList, useDelayedLoading } from '../components/skeleton';
+import { CustomSelect } from '../components/custom-select';
 
 interface Props { initialQuery?: string; onCreate(): void; onOpen(client: ClientRecord): void; }
 
@@ -43,8 +44,8 @@ export function ClientList({ initialQuery = '', onCreate, onOpen }: Props): Reac
     <div className="page-heading"><div><p className="eyebrow">客户管理</p><h1>{request.scope === 'deleted' ? '已删除客户' : request.scope === 'archived' ? '已归档客户' : '客户'}</h1></div><button className="primary-button" onClick={onCreate}><Plus size={17} /> 新建客户</button></div>
     <div className="list-toolbar">
       <form className="case-search" onSubmit={search}><Search size={17} /><input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="搜索客户名称、电话或邮箱" aria-label="搜索客户名称、电话或邮箱" /><button type="submit">搜索</button></form>
-      <select aria-label="按客户类型筛选" value={request.clientType ?? ''} onChange={(event) => setRequest((current) => ({ ...current, clientType: event.target.value || undefined, offset: 0 }))}><option value="">全部类型</option>{CLIENT_TYPES.map((type) => <option key={type}>{type}</option>)}</select>
-      <select aria-label="客户排序方式" value={request.sortBy} onChange={(event) => setRequest((current) => ({ ...current, sortBy: event.target.value as ClientListRequest['sortBy'], offset: 0 }))}><option value="updatedAt">按更新时间</option><option value="createdAt">按创建时间</option><option value="name">按名称</option><option value="caseCount">按关联案件数</option></select>
+      <CustomSelect aria-label="按客户类型筛选" value={request.clientType ?? ''} options={[{ value: '', label: '全部类型' }, ...CLIENT_TYPES]} onChange={(clientType) => setRequest((current) => ({ ...current, clientType: clientType || undefined, offset: 0 }))} />
+      <CustomSelect aria-label="客户排序方式" value={request.sortBy} options={[{ value: 'updatedAt', label: '按更新时间' }, { value: 'createdAt', label: '按创建时间' }, { value: 'name', label: '按名称' }, { value: 'caseCount', label: '按关联案件数' }]} onChange={(sortBy) => setRequest((current) => ({ ...current, sortBy: sortBy as ClientListRequest['sortBy'], offset: 0 }))} />
     </div>
     <div className="list-scope-bar">
       <div className="list-scope-meta">

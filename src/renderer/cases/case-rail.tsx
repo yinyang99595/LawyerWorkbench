@@ -4,6 +4,7 @@ import { CASE_STATUSES, CASE_TYPES, type CaseListRequest, type CaseListResult, t
 import { toActionableMessage } from '../../shared/errors';
 import { usePageState } from '../components/page-state';
 import { LoadingAnnouncement, SkeletonList, useDelayedLoading } from '../components/skeleton';
+import { CustomSelect } from '../components/custom-select';
 import { StatusBadge } from './status-badge';
 
 interface CaseRailProps {
@@ -121,13 +122,24 @@ export function CaseRail({ selectedId, onSelect, onCreate }: CaseRailProps): Rea
       </button>)}
     </div>
     <div className="rail-type-row">
-      <select value={request.status ?? ''} aria-label="案件状态筛选" onChange={(event) => setRequest((current) => ({ ...current, status: (event.target.value || undefined) as CaseStatus | undefined, offset: 0 }))}>
-        <option value="">全部状态 ({activeStatusCount})</option>
-        {CASE_STATUSES.map((status) => <option key={status} value={status}>{status} ({statusCounts[status] ?? 0})</option>)}
-      </select>
-      <select value={request.caseType ?? ''} aria-label="案件类型筛选" onChange={(event) => setRequest((current) => ({ ...current, caseType: event.target.value || undefined, offset: 0 }))}>
-        <option value="">全部类型</option>{CASE_TYPES.map((type) => <option key={type}>{type}</option>)}
-      </select>
+      <CustomSelect
+        className="rail-select-status"
+        size="xs"
+        value={request.status ?? ''}
+        aria-label="案件状态筛选"
+        options={[
+          { value: '', label: `全部状态 (${activeStatusCount})` },
+          ...CASE_STATUSES.map((status) => ({ value: status, label: `${status} (${statusCounts[status] ?? 0})` }))
+        ]}
+        onChange={(status) => setRequest((current) => ({ ...current, status: (status || undefined) as CaseStatus | undefined, offset: 0 }))}
+      />
+      <CustomSelect
+        size="xs"
+        value={request.caseType ?? ''}
+        aria-label="案件类型筛选"
+        options={[{ value: '', label: '全部类型' }, ...CASE_TYPES]}
+        onChange={(caseType) => setRequest((current) => ({ ...current, caseType: caseType || undefined, offset: 0 }))}
+      />
       <button type="button" className="text-button" onClick={() => { setQueryDraft(''); setRequest({ scope: request.scope, query: '', sortBy: 'updatedAt', sortDirection: 'desc', offset: 0, limit: request.limit }); }}>清空筛选</button>
     </div>
     <div className="rail-list" ref={listRef} tabIndex={0} onKeyDown={railKeyDown} role="listbox" aria-label="案件切换列表">

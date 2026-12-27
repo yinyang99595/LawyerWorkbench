@@ -1,6 +1,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { toActionableMessage } from '../../shared/errors';
 import { useDirtyRegistration } from '../components/unsaved-changes-guard';
+import { CustomDatePicker } from '../components/custom-date-picker';
 import { Spinner } from '../components/spinner';
 
 interface InlineFieldProps {
@@ -27,6 +28,7 @@ export function InlineField({ label, value, type = 'text', display, onSave, refr
   const [failureMessage, setFailureMessage] = useState('');
   const [staleMessage, setStaleMessage] = useState('');
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const savedTimer = useRef<number | undefined>(undefined);
   const scrollRef = useRef(0);
@@ -46,7 +48,13 @@ export function InlineField({ label, value, type = 'text', display, onSave, refr
     setPhase('idle');
     setFailureMessage('');
     setStaleMessage('');
-    requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select?.(); });
+    requestAnimationFrame(() => {
+      const target = type === 'date'
+        ? editorRef.current?.querySelector<HTMLInputElement>('.custom-date-input') ?? null
+        : inputRef.current;
+      target?.focus();
+      target?.select?.();
+    });
     // 仅在进入编辑时载入当前值;保存期间 value 变化不应打断输入。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
@@ -128,10 +136,20 @@ export function InlineField({ label, value, type = 'text', display, onSave, refr
     onCompositionEnd: () => { composing.current = false; }
   };
 
-  return <div className="inline-field editing">
-    {type === 'multiline'
-      ? <textarea rows={4} {...shared} ref={(node) => { inputRef.current = node; }} />
-      : <input type={type === 'date' ? 'date' : 'text'} {...shared} ref={(node) => { inputRef.current = node; }} />}
+  return <div className="inline-field editing" ref={editorRef}>
+    {type === 'date'
+      ? <CustomDatePicker
+          aria-label={'编辑' + label}
+          value={draft}
+          placeholder="选择日期"
+          onChange={(next) => {
+            setDraft(next);
+            setPhase((current) => current === 'failed' || current === 'idle' ? 'dirty' : current);
+          }}
+        />
+      : type === 'multiline'
+        ? <textarea rows={4} {...shared} ref={(node) => { inputRef.current = node; }} />
+        : <input type="text" {...shared} ref={(node) => { inputRef.current = node; }} />}
     <div className="inline-field-actions">
       <button type="button" className="primary-button" disabled={phase === 'saving'} onClick={() => void save()}>
         {phase === 'saving' ? <><Spinner label="正在保存" /> 正在保存…</> : phase === 'failed' ? '重试' : '保存'}

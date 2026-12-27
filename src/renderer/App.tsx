@@ -1,6 +1,8 @@
 import { ReadingDialog } from './components/reading-dialog';
 import { APPLICATION_VERSION } from '../shared/application-identity';
 import { QuickMenu } from './components/quick-menu';
+import { ThemeToggle } from './components/theme-toggle';
+import { ThemeProvider } from './theme/theme-controller';
 import { QuickForm, type EntryType } from './components/quick-form';
 import { useShortcuts } from './components/use-shortcuts';
 import type { QuickAction, Visit } from './components/quick-actions';
@@ -37,7 +39,7 @@ const navigationItems = [
 ];
 
 export function App(): ReactElement {
-  return <UnsavedChangesProvider><AppContent /></UnsavedChangesProvider>;
+  return <ThemeProvider><UnsavedChangesProvider><AppContent /></UnsavedChangesProvider></ThemeProvider>;
 }
 
 function AppContent(): ReactElement {
@@ -148,7 +150,6 @@ function AppContent(): ReactElement {
       setRecent(current => [...current, ...visits.filter(item => !current.some(row => row.type === item.type && row.id === item.id))].slice(0, 6));
     }).catch(() => setStartupError('最近访问记录读取失败，请检查工作区权限。'));
     void window.lawyerWorkbench.system.getStartupState().then(setStartupState).catch(() => setStartupError('无法读取本地工作区状态。请重新启动应用；若问题持续，请检查数据目录权限。'));
-    void window.lawyerWorkbench.settings.get().then((configuration) => { document.documentElement.dataset.theme = configuration.theme; }).catch(() => undefined);
   }, []);
 
   const navigate = (action: () => void) => requestNavigation(action);
@@ -313,7 +314,7 @@ function AppContent(): ReactElement {
       void window.lawyerWorkbench.settings.markRead(kind).then(() => {
         if (kind === 'notice') setUnread(false);
       }).catch(() => setStartupError('阅读状态未保存，请检查工作区写入权限。'));
-    }} />}<button className="settings-button" type="button" title="设置" aria-label="设置" onClick={() => switchModule('settings')}><Settings size={19} aria-hidden="true" /></button></header><main className="content"><PageState.Provider value={page}>
+    }} />}<ThemeToggle onError={setStartupError} /><button className="settings-button" type="button" title="设置" aria-label="设置" onClick={() => switchModule('settings')}><Settings size={19} aria-hidden="true" /></button></header><main className="content"><PageState.Provider value={page}>
       {((view === 'tasks' && target) || view === 'search') && <button className="back-link" onClick={back}>返回上一页</button>}
       {saved > 0 && <span role="status" className="saved-toast">已保存</span>}
       {askUpdates && view === 'dashboard' && !reading && !offerGreeting && !startupError && startupState &&

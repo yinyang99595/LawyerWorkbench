@@ -3,7 +3,8 @@ import { CALENDAR_EVENT_TYPES, TASK_PRIORITIES } from '../../shared/tasks';
 import { DOCUMENT_STATUSES, DOCUMENT_TYPES, type SelectedDocumentFile } from '../../shared/documents';
 import { EVIDENCE_TYPES } from '../../shared/evidence';
 import { CasePicker } from './case-picker';
-import { DateShortcuts } from './date-shortcuts';
+import { CustomDatePicker } from './custom-date-picker';
+import { CustomSelect } from './custom-select';
 import type { QuickAction } from './quick-actions';
 import { useDirtyRegistration, useDirtySnapshot } from './unsaved-changes-guard';
 
@@ -110,19 +111,23 @@ export function QuickForm({ kind, initialCase, cancel, done }: Props) {
         {errors.caseId && <small className="field-error">{errors.caseId}</small>}
       </div>
       <label className="field">{kind === '任务' ? '优先级' : kind + '类型'}
-        <select value={draft.type} onChange={e => update({ type: e.target.value })}>{types.map(type => <option key={type}>{type}</option>)}</select>
+        <CustomSelect aria-label={kind === '任务' ? '优先级' : kind + '类型'} value={draft.type} options={types} onChange={type => update({ type })} />
       </label>
       <div className="field">{dateLabel}
-        <input aria-label={dateLabel} type={kind === '日程' ? 'datetime-local' : 'date'} value={draft.date} onChange={e => update({ date: e.target.value })} />
-        <DateShortcuts onPick={day => update({ date: day + (kind === '日程' ? draft.date.slice(10) || 'T09:00' : '') })} />
+        <CustomDatePicker
+          aria-label={dateLabel}
+          mode={kind === '日程' ? 'datetime' : 'date'}
+          value={draft.date}
+          invalid={Boolean(errors.date)}
+          onChange={date => update({ date })}
+        />
         {errors.date && <small className="field-error">{errors.date}</small>}
       </div>
       {kind === '文书' && <>
         <div className="field"><button className="secondary-button" type="button" onClick={() => void choose()}>选择文书文件</button>
           {draft.file?.originalFileName}{errors.file && <small className="field-error">{errors.file}</small>}
         </div>
-        <label className="field">文书状态<select value={draft.status} onChange={e => update({ status: e.target.value })}>
-          {DOCUMENT_STATUSES.map(status => <option key={status}>{status}</option>)}</select></label>
+        <label className="field">文书状态<CustomSelect aria-label="文书状态" value={draft.status} options={DOCUMENT_STATUSES} onChange={status => update({ status })} /></label>
       </>}
     </fieldset>
   </form>;

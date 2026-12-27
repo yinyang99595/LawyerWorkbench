@@ -4,6 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IssuePanel } from "./issue-panel";
+import { pickSelectOption } from "../test-utils/custom-select";
 
 const evidence = {
   listIssues: vi.fn(),
@@ -66,8 +67,8 @@ it("sends search filter and sort parameters through Preload", async () => {
   evidence.listIssues.mockResolvedValue({ items: [], total: 0 });
   render(<IssuePanel caseId="d5779f80-8870-4471-a658-b3f7bbcf1fe2" />);
   await userEvent.type(screen.getByLabelText("搜索争议焦点"), "付款");
-  await userEvent.selectOptions(screen.getAllByRole("combobox")[0], "已明确");
-  await userEvent.selectOptions(screen.getAllByRole("combobox")[1], "title");
+  await pickSelectOption(screen.getAllByRole("combobox")[0], "已明确");
+  await pickSelectOption(screen.getAllByRole("combobox")[1], "按标题");
   expect(evidence.listIssues).toHaveBeenLastCalledWith(
     expect.objectContaining({ query: "付款", status: "已明确", sortBy: "title", offset: 0, limit: 10 }),
   );

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultUiPreferences } from '../../shared/ui-preferences';
 import type { CaseRecord } from '../../shared/cases';
 import { CaseTable } from './case-table';
+import { pickSelectOption } from '../test-utils/custom-select';
 
 const base = (overrides: Partial<CaseRecord> = {}): CaseRecord => ({
   id: overrides.id ?? 'c1', caseName: overrides.caseName ?? '供应合同纠纷', caseNumber: overrides.caseNumber ?? '（2026）沪01民初1号', caseType: overrides.caseType ?? '合同',
@@ -62,7 +63,7 @@ it('applies compound filters with removable chips and metric linkage', async () 
   await userEvent.type(screen.getByLabelText('搜索案件表格'), '合同{Enter}');
   await waitFor(() => expect(casesApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ query: '合同' })));
   expect(screen.getByRole('button', { name: /移除筛选：搜索：合同/ })).toBeTruthy();
-  await userEvent.selectOptions(screen.getAllByRole('combobox')[0], '审理中');
+  await pickSelectOption(screen.getAllByRole('combobox')[0], '审理中');
   await waitFor(() => expect(casesApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ query: '合同', status: '审理中' })));
   expect(screen.getByRole('button', { name: /移除筛选：状态：审理中/ })).toBeTruthy();
   await userEvent.click(screen.getByRole('button', { name: /移除筛选：搜索：合同/ }));
