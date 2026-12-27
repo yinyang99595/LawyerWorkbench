@@ -53,7 +53,9 @@ export class UiPreferencesStore {
           open: patch.caseTabs?.open ?? current.caseTabs.open,
           recentlyClosed: patch.caseTabs?.recentlyClosed ?? current.caseTabs.recentlyClosed
         },
-        caseMemory: capCaseMemory({ ...current.caseMemory, ...(patch.caseMemory ?? {}) })
+        caseMemory: capCaseMemory({ ...current.caseMemory, ...(patch.caseMemory ?? {}) }),
+        // 旧版草稿区只读兼容待迁移；不再按 60 条截断，避免迁移前丢数据。
+        taskDrafts: mergeTaskDrafts(current.taskDrafts, patch.taskDrafts)
       };
       const validated = uiPreferencesSchema.parse(next);
       const temp = this.path + '.' + randomUUID();
@@ -85,3 +87,13 @@ function capCaseMemory(memory: UiPreferences['caseMemory']): UiPreferences['case
   const entries = Object.entries(memory).sort((left, right) => right[1].updatedAt.localeCompare(left[1].updatedAt));
   return Object.fromEntries(entries.slice(0, CASE_MEMORY_LIMIT));
 }
+
+function mergeTaskDrafts(current: UiPreferences['taskDrafts'], patch: UiPreferencesPatch['taskDrafts']): UiPreferences['taskDrafts'] {
+  const merged: UiPreferences['taskDrafts'] = { ...current };
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === null) delete merged[key];
+    else merged[key] = value;
+  }
+  return merged;
+}
+

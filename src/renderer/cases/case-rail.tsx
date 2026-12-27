@@ -5,6 +5,7 @@ import { toActionableMessage } from '../../shared/errors';
 import { usePageState } from '../components/page-state';
 import { LoadingAnnouncement, SkeletonList, useDelayedLoading } from '../components/skeleton';
 import { CustomSelect } from '../components/custom-select';
+import { hearingLabel } from './date-labels';
 import { StatusBadge } from './status-badge';
 
 interface CaseRailProps {
@@ -27,16 +28,6 @@ function buildRequest(overrides: Partial<CaseListRequest>): CaseListRequest {
 function localToday(): string {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-}
-
-/** 开庭日期越近,徽标越警示;已过期按最高级提示。 */
-function dueTone(hearingDate: string | null, today: string): 'none' | 'soon' | 'today' | 'late' {
-  if (!hearingDate) return 'none';
-  if (hearingDate === today) return 'today';
-  const diff = Math.round((Date.parse(hearingDate + 'T00:00:00') - Date.parse(today + 'T00:00:00')) / 86400000);
-  if (diff < 0) return 'late';
-  if (diff <= 14) return 'soon';
-  return 'none';
 }
 
 export function CaseRail({ selectedId, onSelect, onCreate }: CaseRailProps): ReactElement {
@@ -145,7 +136,7 @@ export function CaseRail({ selectedId, onSelect, onCreate }: CaseRailProps): Rea
     <div className="rail-list" ref={listRef} tabIndex={0} onKeyDown={railKeyDown} role="listbox" aria-label="案件切换列表">
       {error ? <p className="form-error" role="alert">{error}</p> : showSkeleton ? <><LoadingAnnouncement message="正在加载案件" /><SkeletonList rows={6} variant="rail" /></> : loading ? <LoadingAnnouncement message="正在加载案件" /> : result.items.length === 0 ? <p className="subtle-empty">没有符合条件的案件。</p> :
         result.items.map((record) => {
-          const tone = dueTone(record.hearingDate, today);
+          const hearing = hearingLabel(record.hearingDate, today);
           return <button type="button" role="option" aria-selected={record.id === selectedId} data-rail-row data-case-id={record.id}
             key={record.id} className={record.id === selectedId ? 'rail-card selected' : 'rail-card'} onClick={() => onSelect(record)}>
             <span className="rail-card-top">
@@ -155,7 +146,7 @@ export function CaseRail({ selectedId, onSelect, onCreate }: CaseRailProps): Rea
             <span className="rail-card-meta">
               <span title={record.primaryClientName ?? undefined}>{record.primaryClientName ?? record.caseType}</span>
               <StatusBadge status={record.status} />
-              {record.hearingDate && <span className={`rail-due ${tone}`} title={'开庭 ' + record.hearingDate}>{tone === 'late' ? '已逾期 ' : ''}{record.hearingDate.slice(5)}</span>}
+              {hearing && <span className={`rail-due ${hearing.tone}`} title={hearing.title}>{hearing.text}</span>}
             </span>
           </button>;
         })}

@@ -16,12 +16,18 @@ import { visitSchema, type ActivityStore } from '../storage/activity-store';
 import { uiPreferencesPatchSchema } from '../../shared/ui-preferences';
 import type { UiPreferencesStore } from '../storage/ui-preferences-store';
 import { settingsUpdateSchema, type AppConfiguration, type BackupSummary } from '../../shared/settings';
-import { calendarEventCreateSchema, calendarEventIdSchema, calendarEventUpdateSchema, calendarListSchema, taskCreateSchema, taskIdSchema, taskListSchema, taskStatusSchema, taskUpdateSchema } from '../../shared/tasks';
+import { calendarEventCreateSchema, calendarEventIdSchema, calendarEventUpdateSchema, calendarListSchema, taskCreateFromDraftSchema, taskCreateSchema, taskIdSchema, taskListSchema, taskStatusSchema, taskUpdateSchema } from '../../shared/tasks';
+import { taskDraftGetSchema, taskDraftRemoveSchema, taskDraftSaveSchema } from '../../shared/task-drafts';
+import { aiCancelSummarySchema, aiConfigSaveSchema, aiConnectionTestSchema, summaryGenerateSchema, summarySelectionSchema } from '../../shared/ai';
 import type { TaskCalendarService } from '../tasks/task-calendar-service';
+import type { TaskDraftService } from '../tasks/task-draft-service';
+import type { DeepSeekConfigService } from '../ai/deepseek-config-service';
+import type { CaseSummaryService } from '../ai/case-summary-service';
+import type { AssistantOrchestrator } from '../assistant/assistant-orchestrator';
 
 const noPayload = z.undefined();
 
-export function registerIpcHandlers(services: { getStartupState: () => StartupState; cases: CaseService; clients: ClientService; documents: DocumentService; evidence: EvidenceIssueService; evidenceFiles: EvidenceFileService; settings: { activity: ActivityStore; get(): Promise<AppConfiguration>; update(input: z.infer<typeof settingsUpdateSchema>): Promise<AppConfiguration>; createBackup(): Promise<BackupSummary>; restoreBackup(): Promise<boolean>; }; tasks: TaskCalendarService; uiPrefs: UiPreferencesStore }): void {
+export function registerIpcHandlers(services: { getStartupState: () => StartupState; cases: CaseService; clients: ClientService; documents: DocumentService; evidence: EvidenceIssueService; evidenceFiles: EvidenceFileService; settings: { activity: ActivityStore; get(): Promise<AppConfiguration>; update(input: z.infer<typeof settingsUpdateSchema>): Promise<AppConfiguration>; createBackup(): Promise<BackupSummary>; restoreBackup(): Promise<boolean>; }; tasks: TaskCalendarService; taskDrafts: TaskDraftService; aiConfig: DeepSeekConfigService; ai: CaseSummaryService; assistant: AssistantOrchestrator; uiPrefs: UiPreferencesStore }): void {
   ipcMain.handle('system:get-startup-state', (event, payload: unknown) => {
     assertAllowedSender(event.senderFrame?.url);
     noPayload.parse(payload);
@@ -188,6 +194,59 @@ export function registerIpcHandlers(services: { getStartupState: () => StartupSt
   ipcMain.handle('tasks:list', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.listTasks(taskListSchema.parse(payload)); });
   ipcMain.handle('tasks:get', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.getTask(taskIdSchema.parse(payload)); });
   ipcMain.handle('tasks:create', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.createTask(taskCreateSchema.parse(payload)); });
+  ipcMain.handle('tasks:create-from-draft', async (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    const input = taskCreateFromDraftSchema.parse(payload);
+    await services.taskDrafts.ensureLegacyMigrated();
+    return services.tasks.createTaskFromDraft(input);
+  });
+  ipcMain.handle('task-drafts:get', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.taskDrafts.get(taskDraftGetSchema.parse(payload)); });
+  ipcMain.handle('task-drafts:save', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.taskDrafts.save(taskDraftSaveSchema.parse(payload)); });
+  ipcMain.handle('task-drafts:remove', async (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); await services.taskDrafts.remove(taskDraftRemoveSchema.parse(payload)); });
+  ipcMain.handle('ai:get-config', (event) => { assertAllowedSender(event.senderFrame?.url); return services.aiConfig.getPublicConfig(); });
+  ipcMain.handle('ai:save-config', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.aiConfig.save(aiConfigSaveSchema.parse(payload)); });
+  ipcMain.handle('ai:test-connection', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.aiConfig.testConnection(aiConnectionTestSchema.parse(payload)); });
+  ipcMain.handle('ai:summary-options', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.ai.getOptions(payload); });
+  ipcMain.handle('ai:prepare-summary', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.ai.prepareSummary(summarySelectionSchema.parse(payload)); });
+  ipcMain.handle('ai:generate-summary', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.ai.generateSummary(summaryGenerateSchema.parse(payload)); });
+  ipcMain.handle('ai:cancel-summary', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); services.ai.cancelSummary(aiCancelSummarySchema.parse(payload)); });
+  ipcMain.handle('assistant:options', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    return services.assistant.getOptions(payload);
+  });
+  ipcMain.handle('assistant:send', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    return services.assistant.send(payload, (assistantEvent) => {
+      if (!event.sender.isDestroyed()) event.sender.send('assistant:event', assistantEvent);
+    });
+  });
+  ipcMain.handle('assistant:cancel', async (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    await services.assistant.cancel(payload);
+  });
+  ipcMain.handle('assistant:history', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    return services.assistant.getHistory(payload);
+  });
+  ipcMain.handle('assistant:rebuild-index', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    noPayload.parse(payload);
+    return services.assistant.rebuildIndex();
+  });
+  ipcMain.handle('assistant:get-rules', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    noPayload.parse(payload);
+    return services.assistant.getRules();
+  });
+  ipcMain.handle('assistant:save-rules', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    return services.assistant.saveRules(payload);
+  });
+  ipcMain.handle('assistant:reset-rules', (event, payload: unknown) => {
+    assertAllowedSender(event.senderFrame?.url);
+    noPayload.parse(payload);
+    return services.assistant.resetRules();
+  });
   ipcMain.handle('tasks:update', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.updateTask(taskUpdateSchema.parse(payload)); });
   ipcMain.handle('tasks:set-status', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.setTaskStatus(taskStatusSchema.parse(payload)); });
   ipcMain.handle('tasks:archive', (event, payload: unknown) => { assertAllowedSender(event.senderFrame?.url); return services.tasks.archiveTask(taskIdSchema.parse(payload)); });

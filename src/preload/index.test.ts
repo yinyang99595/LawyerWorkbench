@@ -31,4 +31,47 @@ describe('close-request preload adapter', () => {
     expect(electronMock.ipcRenderer.send).toHaveBeenCalledWith('system:close-response', { requestId: 6, state: 'saving' });
     removeSecond();
   });
+
+  it('exposes assistant IPC and unsubscribes only its own event listener', async () => {
+    const api = electronMock.contextBridge.exposeInMainWorld.mock.calls[0][1] as {
+      assistant: {
+        options(input: unknown): Promise<unknown>;
+        send(input: unknown): Promise<unknown>;
+        cancel(input: unknown): Promise<unknown>;
+        history(input: unknown): Promise<unknown>;
+        rebuildIndex(): Promise<unknown>;
+        getRules(): Promise<unknown>;
+        saveRules(input: unknown): Promise<unknown>;
+        resetRules(): Promise<unknown>;
+        onEvent(listener: (event: unknown) => void): () => void;
+      };
+    };
+    const listener = vi.fn();
+    const remove = api.assistant.onEvent(listener);
+    const onCall = electronMock.ipcRenderer.on.mock.calls.find((call: unknown[]) => call[0] === 'assistant:event');
+    expect(onCall).toBeTruthy();
+    const handler = onCall?.[1] as (_event: unknown, payload: unknown) => void;
+    handler({}, { type: 'delta', text: '你好' });
+    expect(listener).toHaveBeenCalledWith({ type: 'delta', text: '你好' });
+    remove();
+    expect(electronMock.ipcRenderer.removeListener).toHaveBeenCalledWith('assistant:event', handler);
+    await api.assistant.options({ caseId: null });
+    await api.assistant.send({ requestId: 'r1' });
+    await api.assistant.cancel({ requestId: 'r1' });
+    await api.assistant.history({ scope: 'workspace' });
+    await api.assistant.rebuildIndex();
+    await api.assistant.getRules();
+    await api.assistant.saveRules({ content: '自定义规则' });
+    await api.assistant.resetRules();
+    expect(electronMock.ipcRenderer.invoke.mock.calls).toEqual([
+      ['assistant:options', { caseId: null }],
+      ['assistant:send', { requestId: 'r1' }],
+      ['assistant:cancel', { requestId: 'r1' }],
+      ['assistant:history', { scope: 'workspace' }],
+      ['assistant:rebuild-index', undefined],
+      ['assistant:get-rules', undefined],
+      ['assistant:save-rules', { content: '自定义规则' }],
+      ['assistant:reset-rules', undefined]
+    ]);
+  });
 });

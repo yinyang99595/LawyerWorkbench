@@ -22,7 +22,7 @@ describe('BackupService', () => {
     const gate = new WorkspaceMaintenanceGate();
     const database = new DatabaseConnection(join(root, 'data', 'workbench.db'), undefined, undefined, gate);
     await database.initialize();
-    await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 8 });
+    await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 11 });
     await database.transaction((transaction) => {
       transaction.run('CREATE TABLE restore_test (value TEXT NOT NULL)');
       transaction.run('INSERT INTO restore_test (value) VALUES (?)', ['before-backup']);
@@ -36,7 +36,7 @@ describe('BackupService', () => {
     const backups = new BackupService(root, database, undefined, gate, { files });
 
     const backup = await backups.createBackup();
-    expect(backup.manifest).toMatchObject({ backupFormatVersion: 2, workspaceLayoutVersion: 1, schemaVersion: 8, workspaceId: expect.any(String), backupId: expect.any(String), applicationVersion: APPLICATION_VERSION });
+    expect(backup.manifest).toMatchObject({ backupFormatVersion: 2, workspaceLayoutVersion: 1, schemaVersion: 11, workspaceId: expect.any(String), backupId: expect.any(String), applicationVersion: APPLICATION_VERSION });
     expect((await backups.verifyBackup(backup.backupPath)).manifest.entries).toHaveLength(2);
     await database.transaction((transaction) => transaction.run('INSERT INTO restore_test (value) VALUES (?)', ['after-backup']));
     await files.delete(stored.storageKey);
@@ -55,7 +55,7 @@ describe('BackupService', () => {
     const gate = new WorkspaceMaintenanceGate();
     const database = new DatabaseConnection(join(root, 'data', 'workbench.db'), undefined, undefined, gate);
     await database.initialize();
-    await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 8 });
+    await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 11 });
     await database.transaction((transaction) => {
       transaction.run('CREATE TABLE protected_value (value TEXT NOT NULL)');
       transaction.run('INSERT INTO protected_value (value) VALUES (?)', ['keep-me']);

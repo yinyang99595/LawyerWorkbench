@@ -67,7 +67,7 @@ export function QuickForm({ kind, initialCase, cancel, done }: Props) {
     const api = window.lawyerWorkbench;
     try {
       if (kind === '任务') await api.tasks.create({ title, caseId: caseId || null, dueDate: date || null,
-        priority: draft.type as typeof TASK_PRIORITIES[number], status: '待处理', description: null, notes: null });
+        priority: draft.type as typeof TASK_PRIORITIES[number], status: '待处理', description: null, notes: null, sourceType: null, sourceId: null });
       if (kind === '日程') await api.calendar.create({ title, caseId: caseId || null, startAt: new Date(date).toISOString(),
         eventType: draft.type as typeof CALENDAR_EVENT_TYPES[number], endAt: null, notes: null });
       if (kind === '证据') await api.evidence.create({ title, caseId, evidenceType: draft.type, obtainedDate: date || null,

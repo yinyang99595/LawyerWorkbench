@@ -19,6 +19,8 @@ interface Registration {
 
 interface UnsavedChangesContextValue {
   register(registration: Registration): () => void;
+  /** 窗口关闭前等待草稿等短事务落盘；失败时阻止无提示关闭。 */
+  registerCloseFlush(flush: () => Promise<void>): () => void;
   requestNavigation(navigate: () => void): void;
   notify(): void;
   /** 当前处于"待修改"或"保存中"的登记项数量,用于顶栏展示真实本地状态。 */
@@ -36,6 +38,7 @@ interface DirtyRegistrationOptions {
 
 const UnsavedChangesContext = createContext<UnsavedChangesContextValue>({
   register: () => () => undefined,
+  registerCloseFlush: () => () => undefined,
   requestNavigation: (navigate) => navigate(),
   notify: () => undefined,
   dirtyCount: 0,
@@ -48,6 +51,8 @@ function serialize(value: unknown): string {
 
 export function UnsavedChangesProvider({ children }: { children: ReactElement }): ReactElement {
   const registrations = useRef(new Map<string, Registration>());
+  const closeFlushes = useRef(new Map<number, () => Promise<void>>());
+  const nextFlushId = useRef(1);
   const [pendingNavigation, setPendingNavigation] = useState<(() => void) | undefined>();
   const [, setRevision] = useState(0);
 
@@ -62,6 +67,11 @@ export function UnsavedChangesProvider({ children }: { children: ReactElement })
   const register = useCallback((registration: Registration) => {
     registrations.current.set(registration.id, registration);
     return () => registrations.current.delete(registration.id);
+  }, []);
+  const registerCloseFlush = useCallback((flush: () => Promise<void>) => {
+    const id = nextFlushId.current++;
+    closeFlushes.current.set(id, flush);
+    return () => closeFlushes.current.delete(id);
   }, []);
   const requestNavigation = useCallback((navigate: () => void) => {
     if (dirtyStates().length === 0) {
@@ -85,12 +95,23 @@ export function UnsavedChangesProvider({ children }: { children: ReactElement })
   useEffect(() => {
     const system = window.lawyerWorkbench?.system;
     if (!system?.onCloseRequested) return undefined;
-    return system.onCloseRequested((request) => system.respondToClose(request.requestId, closeState()));
+    return system.onCloseRequested((request) => {
+      const flushes = [...closeFlushes.current.values()];
+      if (flushes.length === 0) {
+        system.respondToClose(request.requestId, closeState());
+        return;
+      }
+      void (async () => {
+        let failed = false;
+        await Promise.all(flushes.map((flush) => Promise.resolve().then(flush).catch(() => { failed = true; })));
+        system.respondToClose(request.requestId, failed ? 'dirty' : closeState());
+      })();
+    });
   }, [closeState]);
 
   const dirtyCount = dirtyStates().filter((state) => state.dirty).length;
   const savingCount = dirtyStates().filter((state) => state.saving).length;
-  return <UnsavedChangesContext.Provider value={{ register, requestNavigation, notify, dirtyCount, savingCount }}>{children}<UnsavedChangesConfirmation open={Boolean(pendingNavigation)} saving={saving} onContinue={continueEditing} onDiscard={discardAndNavigate} /></UnsavedChangesContext.Provider>;
+  return <UnsavedChangesContext.Provider value={{ register, registerCloseFlush, requestNavigation, notify, dirtyCount, savingCount }}>{children}<UnsavedChangesConfirmation open={Boolean(pendingNavigation)} saving={saving} onContinue={continueEditing} onDiscard={discardAndNavigate} /></UnsavedChangesContext.Provider>;
 }
 
 export function useUnsavedChangesNavigation(): UnsavedChangesContextValue {

@@ -11,6 +11,13 @@ import { DocumentService } from './documents/document-service';
 import { EvidenceIssueService } from './evidence/evidence-issue-service';
 import { EvidenceFileService } from './evidence/evidence-file-service';
 import { TaskCalendarService } from './tasks/task-calendar-service';
+import { TaskDraftService } from './tasks/task-draft-service';
+import { DeepSeekConfigService } from './ai/deepseek-config-service';
+import { CaseSummaryService } from './ai/case-summary-service';
+import { SearchIndexService } from './assistant/search-index-service';
+import { RetrievalService } from './assistant/retrieval-service';
+import { ToolRegistry } from './assistant/tool-registry';
+import { AssistantOrchestrator } from './assistant/assistant-orchestrator';
 import { assertAllowedSender, registerIpcHandlers } from './ipc/register-ipc-handlers';
 import { WindowCloseCoordinator } from './window-close-coordinator';
 import { registerWindowCloseResponseRouter } from './window-close-ipc-router';
@@ -44,6 +51,11 @@ let evidenceService: EvidenceIssueService | undefined;
 let evidenceFileService: EvidenceFileService | undefined;
 let settingsService: SettingsService | undefined;
 let taskCalendarService: TaskCalendarService | undefined;
+let taskDraftService: TaskDraftService | undefined;
+let aiConfigService: DeepSeekConfigService | undefined;
+let caseSummaryService: CaseSummaryService | undefined;
+let searchIndexService: SearchIndexService | undefined;
+let assistantService: AssistantOrchestrator | undefined;
 let uiPreferencesStore: UiPreferencesStore | undefined;
 let workspaceProcessLock: WorkspaceProcessLock | undefined;
 let workspaceMaintenanceGate: WorkspaceMaintenanceGate | undefined;
@@ -120,6 +132,19 @@ async function bootstrap(): Promise<StartupState> {
     );
     taskCalendarService = new TaskCalendarService(database);
     uiPreferencesStore = new UiPreferencesStore(directories.root, maintenanceGate);
+    taskDraftService = new TaskDraftService(database, uiPreferencesStore);
+    await taskDraftService.ensureLegacyMigrated().catch(async (error) => {
+      await logger?.write('error', 'task_draft_migration_failed', error instanceof Error ? error.message : 'unknown_error');
+    });
+    searchIndexService = new SearchIndexService(database, fileStorage, logger);
+    await searchIndexService.ensureInitialized().catch(async (error) => {
+      await logger?.write('error', 'search_index_initialization_failed', error instanceof Error ? error.message : 'unknown_error');
+    });
+    aiConfigService = new DeepSeekConfigService(directories.root, maintenanceGate);
+    caseSummaryService = new CaseSummaryService(aiConfigService, caseService, documentService, evidenceService, undefined, undefined, logger);
+    const retrievalService = new RetrievalService(database, searchIndexService);
+    const toolRegistry = new ToolRegistry(retrievalService, database, logger);
+    assistantService = new AssistantOrchestrator(database, searchIndexService, retrievalService, toolRegistry, aiConfigService, logger);
     await logger.write('info', 'application_bootstrap_completed');
 
     return { applicationName: APPLICATION_NAME, dataDirectory: directories.root, databaseSchemaVersion };
@@ -143,10 +168,10 @@ function createWindow(startupState: StartupState): void {
     }
   });
 
-  if (!caseService || !clientService || !documentService || !evidenceService || !evidenceFileService || !settingsService || !taskCalendarService || !uiPreferencesStore) {
+  if (!caseService || !clientService || !documentService || !evidenceService || !evidenceFileService || !settingsService || !taskCalendarService || !taskDraftService || !aiConfigService || !caseSummaryService || !assistantService || !uiPreferencesStore) {
     throw new Error('领域服务未初始化。');
   }
-  registerIpcHandlers({ getStartupState: () => startupState, cases: caseService, clients: clientService, documents: documentService, evidence: evidenceService, evidenceFiles: evidenceFileService, settings: settingsService, tasks: taskCalendarService, uiPrefs: uiPreferencesStore });
+  registerIpcHandlers({ getStartupState: () => startupState, cases: caseService, clients: clientService, documents: documentService, evidence: evidenceService, evidenceFiles: evidenceFileService, settings: settingsService, tasks: taskCalendarService, taskDrafts: taskDraftService, aiConfig: aiConfigService, ai: caseSummaryService, assistant: assistantService, uiPrefs: uiPreferencesStore });
   registerCloseResponseRouter();
   windowCloseCoordinator = new WindowCloseCoordinator(mainWindow, dialog, 3_000, () => shutdownCoordinator?.cancelQuitRequest());
   windowCloseCoordinator.install();

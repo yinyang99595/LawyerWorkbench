@@ -21,18 +21,18 @@ describe('SchemaVersionPolicy', () => {
 
     await expect(new SchemaVersionPolicy().inspect(path, identity())).resolves.toMatchObject({
       compatibility: 'compatible',
-      databaseSchemaVersion: 8,
-      maximumSupportedSchemaVersion: 8,
+      databaseSchemaVersion: 11,
+      maximumSupportedSchemaVersion: 11,
       lastWriterVersion: '0.1.0'
     });
   });
 
-  it('rejects schema 9 without changing a byte of the database', async () => {
-    const versionNine: Migration = { version: 9, name: 'future_schema', up: () => undefined };
-    const path = await createDatabase([...migrations, versionNine]);
+  it('rejects schema 12 without changing a byte of the database', async () => {
+    const versionTwelve: Migration = { version: 12, name: 'future_schema', up: () => undefined };
+    const path = await createDatabase([...migrations, versionTwelve]);
     const before = await readFile(path);
 
-    await expect(new SchemaVersionPolicy().inspect(path, { ...identity(), schemaVersion: 9 }))
+    await expect(new SchemaVersionPolicy().inspect(path, { ...identity(), schemaVersion: 12 }))
       .rejects.toThrow('高于当前程序支持');
     expect(await readFile(path)).toEqual(before);
   });
@@ -104,7 +104,7 @@ function identity(): WorkspaceIdentity {
     productName: PRODUCT_NAME,
     environment: 'test',
     workspaceLayoutVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: 11,
     minimumReaderVersion: '0.1.0',
     lastWriterVersion: '0.1.0',
     createdAt: now,

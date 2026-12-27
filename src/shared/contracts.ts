@@ -5,8 +5,11 @@ import type { ClientCaseRecord, ClientCreateInput, ClientDashboard, ClientListRe
 import type { DocumentContent, DocumentCreateInput, DocumentListRequest, DocumentListResult, DocumentRecord, DocumentUpdateInput, SelectedDocumentFile } from './documents';
 import type { EvidenceInput, EvidenceRecord, IssueEvidenceRecord, IssueInput, IssueRecord } from './evidence';
 import type { AppConfiguration, BackupSummary, SettingsUpdateInput } from './settings';
-import type { CalendarEventCreateInput, CalendarEventRecord, CalendarEventUpdateInput, TaskCreateInput, TaskListRequest, TaskListResult, TaskRecord, TaskUpdateInput } from './tasks';
+import type { CalendarEventCreateInput, CalendarEventRecord, CalendarEventUpdateInput, TaskCreateFromDraftInput, TaskCreateInput, TaskListRequest, TaskListResult, TaskRecord, TaskUpdateInput } from './tasks';
+import type { TaskDraftGetInput, TaskDraftRecord, TaskDraftRemoveInput, TaskDraftSaveInput } from './task-drafts';
 import type { UiPreferences, UiPreferencesPatch } from './ui-preferences';
+import type { AiConfigSaveInput, AiConfigView, AiConnectionTestInput, AiConnectionTestResult, SummaryGenerateInput, SummaryGenerateResult, SummaryOptions, SummaryPreviewResult, SummarySelectionInput } from './ai';
+import type { AssistantEvent, AssistantHistory, AssistantHistoryInput, AssistantOptions, AssistantRebuildResult, AssistantStartInput, AssistantStartResult } from './assistant';
 
 export interface StartupState {
   applicationName: string;
@@ -71,8 +74,32 @@ export interface SettingsApi {
   activity(): Promise<{ checkOnStart?: boolean; checkedAt?: number; greetingSeen?: boolean; noticeRead?: string; visits: Array<{ type: '案件' | '客户'; id: string }>; backupAt?: string }>;
   visit(input: { type: '案件' | '客户'; id: string }): Promise<void>;
   get(): Promise<AppConfiguration>; update(input: SettingsUpdateInput): Promise<AppConfiguration>; createBackup(): Promise<BackupSummary>; restoreBackup(): Promise<boolean>; }
-export interface TasksApi { list(request: TaskListRequest): Promise<TaskListResult>; get(id: string): Promise<TaskRecord | null>; create(input: TaskCreateInput): Promise<TaskRecord>; update(input: TaskUpdateInput): Promise<TaskRecord>; setStatus(id: string, status: TaskRecord['status']): Promise<TaskRecord>; archive(id: string): Promise<TaskRecord>; unarchive(id: string): Promise<TaskRecord>; remove(id: string): Promise<void>; restore(id: string): Promise<TaskRecord>; }
+export interface TasksApi { list(request: TaskListRequest): Promise<TaskListResult>; get(id: string): Promise<TaskRecord | null>; create(input: TaskCreateInput): Promise<TaskRecord>; createFromDraft(input: TaskCreateFromDraftInput): Promise<TaskRecord>; update(input: TaskUpdateInput): Promise<TaskRecord>; setStatus(id: string, status: TaskRecord['status']): Promise<TaskRecord>; archive(id: string): Promise<TaskRecord>; unarchive(id: string): Promise<TaskRecord>; remove(id: string): Promise<void>; restore(id: string): Promise<TaskRecord>; }
+export interface TaskDraftsApi { get(input: TaskDraftGetInput): Promise<TaskDraftRecord | null>; save(input: TaskDraftSaveInput): Promise<TaskDraftRecord>; remove(input: TaskDraftRemoveInput): Promise<void>; }
+export interface AiApi {
+  getConfig(): Promise<AiConfigView>;
+  saveConfig(input: AiConfigSaveInput): Promise<AiConfigView>;
+  testConnection(input: AiConnectionTestInput): Promise<AiConnectionTestResult>;
+  summaryOptions(caseId: string): Promise<SummaryOptions>;
+  prepareSummary(input: SummarySelectionInput): Promise<SummaryPreviewResult>;
+  generateSummary(input: SummaryGenerateInput): Promise<SummaryGenerateResult>;
+  cancelSummary(requestId: string): Promise<void>;
+}
 export interface CalendarApi { search(query: string): Promise<CalendarEventRecord[]>; list(range: { from: string; to: string }): Promise<CalendarEventRecord[]>; create(input: CalendarEventCreateInput): Promise<CalendarEventRecord>; update(input: CalendarEventUpdateInput): Promise<CalendarEventRecord>; remove(id: string): Promise<void>; }
+
+import type { AssistantRulesSaveInput, AssistantRulesView } from './assistant-rules';
+
+export interface AssistantApi {
+  options(input: { caseId?: string | null }): Promise<AssistantOptions>;
+  send(input: AssistantStartInput): Promise<AssistantStartResult>;
+  cancel(input: { requestId: string }): Promise<void>;
+  history(input: AssistantHistoryInput): Promise<AssistantHistory>;
+  rebuildIndex(): Promise<AssistantRebuildResult>;
+  getRules(): Promise<AssistantRulesView>;
+  saveRules(input: AssistantRulesSaveInput): Promise<AssistantRulesView>;
+  resetRules(): Promise<AssistantRulesView>;
+  onEvent(listener: (event: AssistantEvent) => void): () => void;
+}
 
 export interface UiPrefsApi {
   get(): Promise<UiPreferences>;
@@ -89,6 +116,9 @@ export interface WorkbenchApi {
   dashboard: DashboardApi;
   settings: SettingsApi;
   tasks: TasksApi;
+  taskDrafts: TaskDraftsApi;
+  ai: AiApi;
+  assistant: AssistantApi;
   calendar: CalendarApi;
   uiPrefs: UiPrefsApi;
 }

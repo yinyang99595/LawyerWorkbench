@@ -27,10 +27,14 @@ it('keeps the complete author text, punctuation and line breaks', () => {
 it('includes the current version and separate history', () => {
   const close = vi.fn();
   render(<ReadingDialog kind="notice" close={close} />);
-  expect(screen.getByText('版本 ' + APPLICATION_VERSION + ' · 2026.12.17')).toBeTruthy();
-  expect(screen.getByText('有了新版，工作台会告诉你')).toBeTruthy();
-  expect(screen.getByText(/工作台不会自行下载/)).toBeTruthy();
-  expect(screen.getByText(/历史版本 · 0.1.1/)).toBeTruthy();
+  expect(screen.getByText('版本 ' + APPLICATION_VERSION + ' · 2026.12.27')).toBeTruthy();
+  expect(screen.getByText('AI 小助理更顺手：直接发送，规则可改')).toBeTruthy();
+  expect(screen.getByText(/少一步确认，直接回答/)).toBeTruthy();
+  expect(screen.getByText(/内置规则看得见、改得了/)).toBeTruthy();
+  expect(screen.getByText(/连接 DeepSeek 更轻松/)).toBeTruthy();
+  expect(screen.getByText(/历史版本 · 0.2.8/)).toBeTruthy();
+  expect(screen.getByText(/历史版本 · 0.2.7/)).toBeTruthy();
+  expect(screen.getByText(/历史版本 · 0.2.6/)).toBeTruthy();
   fireEvent.click(screen.getByText('我知道了'));
   expect(close).toHaveBeenCalledOnce();
 });

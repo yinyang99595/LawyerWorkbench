@@ -7,9 +7,11 @@ interface Props {
   id: string;
   name: string;
   feedback(value: AsyncFeedback): void;
+  /** 外部程序成功打开附件后回调（用于记录续办位置）。 */
+  onOpen?(): void;
 }
 
-export function FileActions({ kind, id, name, feedback }: Props) {
+export function FileActions({ kind, id, name, feedback, onOpen }: Props) {
   const busy = useRef(false);
   const [waiting, setWaiting] = useState(false);
   const run = async (action: 'open' | 'export' | 'copy') => {
@@ -18,7 +20,7 @@ export function FileActions({ kind, id, name, feedback }: Props) {
     setWaiting(true);
     const api = window.lawyerWorkbench[kind];
     try {
-      if (action === 'open') await api.open(id);
+      if (action === 'open') { await api.open(id); onOpen?.(); }
       if (action === 'export' && !await api.exportCopy(id)) return;
       if (action === 'copy') await navigator.clipboard.writeText(name);
       feedback({ kind: 'success', message: { open: '已打开只读副本。', export: '已导出副本。', copy: '已复制文件名。' }[action] });

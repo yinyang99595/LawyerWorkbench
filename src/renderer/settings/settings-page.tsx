@@ -4,11 +4,15 @@ import { CustomSelect } from '../components/custom-select';
 import { useOptionalTheme, useThemeControllerState, type ThemeController, type ThemePreference } from '../theme/theme-state';
 import { DatabaseBackup, Settings } from 'lucide-react';
 import type { BackupSummary } from '../../shared/settings';
+import { DeepSeekSettingsPanel } from './deepseek-settings-panel';
+import { AssistantRulesSettingsPanel } from './assistant-rules-settings';
 
 interface SettingsPageProps {
   onChoice?: () => void;
   available?: string;
   onRead?: (kind: 'greeting' | 'notice') => void;
+  focusSection?: 'ai' | 'rules';
+  focusTick?: number;
 }
 
 const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
@@ -34,7 +38,7 @@ function StandaloneSettingsPage(props: SettingsPageProps): ReactElement {
   return <SettingsPageContent {...props} theme={theme} />;
 }
 
-function SettingsPageContent({ onRead, onChoice, available, theme }: SettingsPageProps & { theme: ThemeController }): ReactElement {
+function SettingsPageContent({ onRead, onChoice, available, theme, focusSection, focusTick }: SettingsPageProps & { theme: ThemeController }): ReactElement {
   const [loaded, setLoaded] = useState(false);
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
@@ -48,6 +52,14 @@ function SettingsPageContent({ onRead, onChoice, available, theme }: SettingsPag
     }).catch(() => setError('无法读取上次备份时间，请检查工作区权限。'));
     void window.lawyerWorkbench.settings.get().then(() => setLoaded(true)).catch(() => setError('设置加载失败，请重新启动应用后重试。'));
   }, []);
+
+  useEffect(() => {
+    if (!loaded || !focusSection) return;
+    const heading = document.querySelector<HTMLElement>(`[data-settings-section="${focusSection}"] h2`);
+    if (!heading) return;
+    heading.scrollIntoView({ block: 'start' });
+    heading.focus({ preventScroll: true });
+  }, [loaded, focusSection, focusTick]);
 
   const changeTheme = async (next: ThemePreference) => {
     setWorking(true); setError(undefined); setMessage(undefined);
@@ -88,6 +100,8 @@ function SettingsPageContent({ onRead, onChoice, available, theme }: SettingsPag
         />
       </label>
       <p className="subtle-empty">主题选择会立即生效并同步到顶栏切换按钮；“跟随系统”会随系统深浅色自动切换。</p></section>
+      <DeepSeekSettingsPanel />
+      <AssistantRulesSettingsPanel />
       <section className="form-section"><div className="section-title"><h2><DatabaseBackup size={17} /> 数据备份</h2></div><p className="subtle-empty">备份会包含本地数据库、受控文件和应用配置，并保存在当前用户的数据目录。普通 ZIP 备份未经加密，请妥善保管；软件不会自动上传或分享备份。</p>
         {lastBackup && <p>上次成功备份时间：{lastBackup}</p>}
         {operation && <p role="status">{operation === 'backup' ? '正在创建并校验备份…' : '正在处理恢复请求，请勿关闭应用…'}</p>}

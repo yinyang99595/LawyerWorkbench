@@ -1,10 +1,14 @@
-import { type ReactElement } from 'react';
+import { type ReactElement, useState } from 'react';
 import { BriefcaseBusiness, Clock, FolderOpen, Target, Users } from 'lucide-react';
 import type { CaseDashboard, CaseRecord } from '../../shared/cases';
 import type { ClientDashboard } from '../../shared/clients';
 import type { DocumentRecord } from '../../shared/documents';
 import { actions, type QuickAction, type Visit } from '../components/quick-actions';
 import type { CaseDetailTab } from '../cases/case-detail';
+import { hearingLabel } from '../cases/date-labels';
+import type { VisitResumeInfo } from './visit-resume';
+
+export type DashboardVisit = Visit & { name: string; resume?: VisitResumeInfo };
 
 export interface EvidenceDashboardData {
   evidenceCount: number; pendingEvidenceCount: number; issueCount: number; unresolvedIssueCount: number;
@@ -17,12 +21,14 @@ export interface HomeData {
   clientDashboard?: ClientDashboard;
   evidenceDashboard?: EvidenceDashboardData;
   recentDocuments?: DocumentRecord[];
-  visits?: Array<Visit & { name: string }>;
+  visits?: DashboardVisit[];
 }
 
 export interface HomeHandlers {
   create(action: QuickAction): void;
   openVisit(visit: Visit): void;
+  /** 首页续办入口：返回 false 表示暂时失败，入口保留可原地重试。 */
+  resumeVisit?(visit: DashboardVisit): Promise<boolean>;
   openSchedule(id: string, startAt?: string): void;
   onOpen(record: CaseRecord): void;
   onBrowse(): void;
@@ -126,9 +132,41 @@ export function RecentVisitsModule({ data, handlers }: ModuleProps): ReactElemen
   const visits = data.visits ?? [];
   if (!visits.length) return <p className="subtle-empty">暂无最近访问记录。打开的案件会出现在这里,便于回到上次进度。</p>;
   return <div className="dashboard-case-list">{visits.map(visit =>
-    <button className="dashboard-case-row" key={visit.type + visit.id} onClick={() => handlers.openVisit(visit)}>
-      {visit.name}<small>{visit.type}</small>
-    </button>)}</div>;
+    visit.type === '案件' && visit.resume
+      ? <ResumeVisitRow key={visit.type + visit.id} visit={visit} handlers={handlers} />
+      : <button className="dashboard-case-row" key={visit.type + visit.id} onClick={() => handlers.openVisit(visit)}>
+        {visit.name}<small>{visit.type}</small>
+      </button>)}</div>;
+}
+
+/** 续办入口：点击即回到上次的页签与记录；失败时入口原地保留并提示重试。 */
+function ResumeVisitRow({ visit, handlers }: { visit: DashboardVisit; handlers: HomeHandlers }): ReactElement {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const resume = visit.resume;
+  if (!resume) return <button className="dashboard-case-row" onClick={() => handlers.openVisit(visit)}>{visit.name}<small>{visit.type}</small></button>;
+  const record = resume.record;
+  const hasTitle = Boolean(record && record.title);
+  const missing = Boolean(record && !record.title && !resume.unresolved);
+  const label = hasTitle
+    ? `继续查看 · ${visit.name} / ${resume.tabLabel} / ${record?.title}`
+    : `继续查看 · ${visit.name} / ${resume.tabLabel}${missing ? '（原记录已移除）' : ''}`;
+  const hint = failed ? '暂时无法打开上次的位置，入口已保留，点击重试'
+    : resume.unresolved ? '上次位置暂时无法读取，点击再试一次'
+      : missing ? '原记录已移除，将回到本案列表'
+        : record && !record.title ? '正在读取上次的记录…' : '回到上次的页签与记录';
+  const open = async () => {
+    if (busy) return;
+    setBusy(true); setFailed(false);
+    try {
+      const ok = handlers.resumeVisit ? await handlers.resumeVisit(visit) : (handlers.openVisit(visit), true);
+      if (!ok) setFailed(true);
+    } catch { setFailed(true); } finally { setBusy(false); }
+  };
+  return <button className="dashboard-case-row resume-visit-row" onClick={() => void open()} disabled={busy}>
+    <span><strong>{label}</strong><small>{visit.type} · {hint}</small></span>
+    <span>{busy ? '正在打开…' : '继续'}</span>
+  </button>;
 }
 
 export function RecentCasesModule({ data, handlers }: ModuleProps): ReactElement {
@@ -153,11 +191,14 @@ export function RecentDocumentsModule({ data, handlers }: ModuleProps): ReactEle
 
 export function HearingsModule({ data, handlers }: ModuleProps): ReactElement {
   const hearings = data.dashboard?.upcomingHearings ?? [];
+  const today = data.dashboard?.today ?? '';
   if (!hearings.length) return <p className="subtle-empty">近期暂无庭审。</p>;
-  return <div className="dashboard-case-list">{hearings.map(record =>
-    <button key={record.id} className="dashboard-case-row" onClick={() => handlers.onOpen(record)}>
-      <span>{record.caseName}<small>{record.caseNumber ?? record.court}</small></span>{record.hearingDate}
-    </button>)}</div>;
+  return <div className="dashboard-case-list">{hearings.map(record => {
+    const label = hearingLabel(record.hearingDate, today);
+    return <button key={record.id} className="dashboard-case-row" onClick={() => handlers.onOpen(record)}>
+      <span>{record.caseName}<small>{record.caseNumber ?? record.court}</small></span>{label ? label.text : record.hearingDate}
+    </button>;
+  })}</div>;
 }
 
 export function QuickActionsModule({ handlers }: ModuleProps): ReactElement {

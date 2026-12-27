@@ -47,11 +47,36 @@ it('closes a tab into recently closed and reopens it from the menu', async () =>
   render(<CaseWorkspace {...base} onCloseTab={onCloseTab} selected={record} />);
   await screen.findByText('测试案件', { selector: '.case-tab-label' });
   await userEvent.click(screen.getByRole('button', { name: '关闭标签：测试案件' }));
-  expect(onCloseTab).toHaveBeenCalledWith(record.id);
+  expect(onCloseTab).toHaveBeenCalledWith(record.id, []);
   await waitFor(() => expect(uiPrefs.update.mock.calls.at(-1)?.[0]?.caseTabs?.recentlyClosed).toEqual([record.id]));
   await userEvent.click(screen.getByRole('button', { name: /最近关闭/ }));
   await userEvent.click(await screen.findByRole('menuitem', { name: '测试案件' }));
   await waitFor(() => expect(uiPrefs.update.mock.calls.at(-1)?.[0]?.caseTabs?.open).toEqual([record.id]));
+  await waitFor(() => expect(base.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: record.id })));
+});
+
+it('keeps the tab and offers a retry when closing cannot read the next case', async () => {
+  const onCloseTab = vi.fn().mockRejectedValueOnce(new Error('读取失败'));
+  stored = { ...stored, caseTabs: { pinned: [], open: [record.id], recentlyClosed: [] } };
+  render(<CaseWorkspace {...base} onCloseTab={onCloseTab} selected={record} />);
+  await screen.findByText('测试案件', { selector: '.case-tab-label' });
+  await userEvent.click(screen.getByRole('button', { name: '关闭标签：测试案件' }));
+  expect(await screen.findByText(/已保留当前标签/)).toBeTruthy();
+  expect(stored.caseTabs?.recentlyClosed).toEqual([]);
+});
+
+it('keeps the recently-closed entry when the case cannot be read and allows retry', async () => {
+  stored = { ...stored, caseTabs: { pinned: [], open: [second.id], recentlyClosed: [record.id] } };
+  render(<CaseWorkspace {...base} selected={second} onCloseTab={vi.fn()} />);
+  await screen.findByText('第二案件', { selector: '.case-tab-label' });
+  await userEvent.click(screen.getByRole('button', { name: /最近关闭/ }));
+  const failedItem = await screen.findByRole('menuitem', { name: '测试案件' });
+  casesApi.get.mockRejectedValueOnce(new Error('读取失败'));
+  await userEvent.click(failedItem);
+  expect(await screen.findByText(/暂时无法读取该案件/)).toBeTruthy();
+  expect(stored.caseTabs?.recentlyClosed).toContain(record.id);
+  // 读取失败后「最近关闭」菜单仍保留该入口，可直接重试。
+  await userEvent.click(await screen.findByRole('menuitem', { name: '测试案件' }));
   await waitFor(() => expect(base.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: record.id })));
 });
 

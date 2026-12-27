@@ -42,13 +42,29 @@ export const defaultHomeLayout = (): z.output<typeof homeLayoutSchema> => [
   { id: 'recent-clients', size: 'normal', visible: true }
 ];
 
+export const caseMemoryRecordSchema = z.object({
+  kind: z.enum(['document', 'evidence', 'task']),
+  id: z.string().uuid()
+}).strict();
+
 export const caseMemorySchema = z.object({
   tab: z.enum(CASE_DETAIL_TAB_IDS),
   scrollY: z.number().int().nonnegative().max(200000).optional(),
   lastDocumentId: z.string().uuid().nullable().optional(),
   lastDocumentScrollY: z.number().int().nonnegative().max(2000000).optional(),
+  readerOpen: z.boolean().optional(),
+  record: caseMemoryRecordSchema.optional(),
   updatedAt: z.string().datetime()
 }).strict();
+
+export const taskDraftSchema = z.object({
+  title: z.string().max(500),
+  caseId: z.string().uuid().nullable().optional(),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD。').nullable().optional(),
+  updatedAt: z.string().datetime()
+}).strict();
+
+export const TASK_DRAFT_LIMIT = 60;
 
 export const tableSettingsSchema = z.object({
   density: z.enum(['comfortable', 'compact']),
@@ -72,7 +88,9 @@ export const uiPreferencesSchema = z.object({
   table: tableSettingsSchema,
   workspace: workspaceSettingsSchema,
   caseTabs: caseTabsSchema,
-  caseMemory: z.record(z.string().uuid(), caseMemorySchema)
+  caseMemory: z.record(z.string().uuid(), caseMemorySchema),
+  // 早期版本没有草稿区，缺省为空以保证旧 ui-preferences.json 仍可读。
+  taskDrafts: z.record(z.string().max(200), taskDraftSchema).optional().default({})
 }).strict();
 
 export const uiPreferencesPatchSchema = z.object({
@@ -80,13 +98,17 @@ export const uiPreferencesPatchSchema = z.object({
   table: tableSettingsSchema.partial().optional(),
   workspace: workspaceSettingsSchema.partial().optional(),
   caseTabs: caseTabsSchema.partial().optional(),
-  caseMemory: z.record(z.string().uuid(), caseMemorySchema).optional()
+  caseMemory: z.record(z.string().uuid(), caseMemorySchema).optional(),
+  // 值为 null 表示删除该草稿。
+  taskDrafts: z.record(z.string().max(200), taskDraftSchema.nullable()).optional()
 }).strict();
 
 export type UiPreferences = z.output<typeof uiPreferencesSchema>;
 export type UiPreferencesPatch = z.output<typeof uiPreferencesPatchSchema>;
 export type HomeModuleSetting = z.output<typeof homeModuleSchema>;
 export type CaseMemoryEntry = z.output<typeof caseMemorySchema>;
+export type CaseMemoryRecord = z.output<typeof caseMemoryRecordSchema>;
+export type TaskDraft = z.output<typeof taskDraftSchema>;
 
 export const defaultUiPreferences = (): UiPreferences => ({
   version: 1,
@@ -94,7 +116,8 @@ export const defaultUiPreferences = (): UiPreferences => ({
   table: { density: 'comfortable', columnWidths: {} },
   workspace: { railWidth: 264, auxCollapsed: false },
   caseTabs: { pinned: [], open: [], recentlyClosed: [] },
-  caseMemory: {}
+  caseMemory: {},
+  taskDrafts: {}
 });
 
 export const CASE_MEMORY_LIMIT = 50;

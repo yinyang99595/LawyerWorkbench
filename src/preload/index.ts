@@ -72,12 +72,42 @@ const api: WorkbenchApi = {
     list: (request) => ipcRenderer.invoke('tasks:list', request),
     get: (id) => ipcRenderer.invoke('tasks:get', { id }),
     create: (input) => ipcRenderer.invoke('tasks:create', input),
+    createFromDraft: (input) => ipcRenderer.invoke('tasks:create-from-draft', input),
     update: (input) => ipcRenderer.invoke('tasks:update', input),
     setStatus: (id, status) => ipcRenderer.invoke('tasks:set-status', { id, status }),
     archive: (id) => ipcRenderer.invoke('tasks:archive', { id }),
     unarchive: (id) => ipcRenderer.invoke('tasks:unarchive', { id }),
     remove: (id) => ipcRenderer.invoke('tasks:remove', { id }),
     restore: (id) => ipcRenderer.invoke('tasks:restore', { id })
+  },
+  taskDrafts: {
+    get: (input) => ipcRenderer.invoke('task-drafts:get', input),
+    save: (input) => ipcRenderer.invoke('task-drafts:save', input),
+    remove: (input) => ipcRenderer.invoke('task-drafts:remove', input)
+  },
+  ai: {
+    getConfig: () => ipcRenderer.invoke('ai:get-config'),
+    saveConfig: (input) => ipcRenderer.invoke('ai:save-config', input),
+    testConnection: (input) => ipcRenderer.invoke('ai:test-connection', input),
+    summaryOptions: (caseId) => ipcRenderer.invoke('ai:summary-options', { caseId }),
+    prepareSummary: (input) => ipcRenderer.invoke('ai:prepare-summary', input),
+    generateSummary: (input) => ipcRenderer.invoke('ai:generate-summary', input),
+    cancelSummary: (requestId) => ipcRenderer.invoke('ai:cancel-summary', { requestId })
+  },
+  assistant: {
+    options: (input) => ipcRenderer.invoke('assistant:options', input),
+    send: (input) => ipcRenderer.invoke('assistant:send', input),
+    cancel: (input) => ipcRenderer.invoke('assistant:cancel', input),
+    history: (input) => ipcRenderer.invoke('assistant:history', input),
+    rebuildIndex: () => ipcRenderer.invoke('assistant:rebuild-index', undefined),
+    getRules: () => ipcRenderer.invoke('assistant:get-rules', undefined),
+    saveRules: (input) => ipcRenderer.invoke('assistant:save-rules', input),
+    resetRules: () => ipcRenderer.invoke('assistant:reset-rules', undefined),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: Parameters<typeof listener>[0]) => listener(payload);
+      ipcRenderer.on('assistant:event', handler);
+      return () => ipcRenderer.removeListener('assistant:event', handler);
+    }
   },
   calendar: {
     search: (query) => ipcRenderer.invoke('calendar:search', query),

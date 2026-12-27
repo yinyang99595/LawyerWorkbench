@@ -270,7 +270,7 @@ async function createFixture() {
   const files = new LocalFileStorageService(join(root, 'files'), undefined, gate);
   const journal = new StorageMutationJournal(join(root, '.maintenance'));
   await database.initialize();
-  await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 8, workspaceId });
+  await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 11, workspaceId });
   await new AppConfigurationStore(getConfigurationPath(root), gate).load();
   const caseRecord = await new CaseService(database).create(caseInput);
   const sourcePath = join(root, 'document.txt');

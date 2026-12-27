@@ -8,10 +8,14 @@ import { useShortcuts } from './components/use-shortcuts';
 import type { QuickAction, Visit } from './components/quick-actions';
 import { PageState, usePageScroll } from './components/page-state';
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
-import { BriefcaseBusiness, CalendarDays, FileText, FolderArchive, LayoutDashboard, Search, Settings, ShieldCheck, Users } from 'lucide-react';
+import { BriefcaseBusiness, CalendarDays, FileText, FolderArchive, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import type { CaseInput, CaseRecord } from '../shared/cases';
 import type { ClientInput, ClientRecord } from '../shared/clients';
 import type { StartupState } from '../shared/contracts';
+import type { AssistantSource } from '../shared/assistant';
+import type { DocumentRecord } from '../shared/documents';
+import { FocusReadDialog } from './components/focus-read-dialog';
+import { AssistantDrawer } from './assistant/assistant-drawer';
 import { type CaseDetailTab } from './cases/case-detail';
 import { CaseForm } from './cases/case-form';
 import { CaseWorkspace } from './cases/case-workspace';
@@ -26,6 +30,9 @@ import { DocumentWorkspace } from './documents/document-workspace';
 import { EvidenceWorkspace } from './evidence/evidence-workspace';
 import { SettingsPage } from './settings/settings-page';
 import { TaskCalendarPage } from './tasks/task-calendar-page';
+import { QuickRecordLayer } from './tasks/quick-record-layer';
+import { recordMatchesTab } from './cases/case-memory';
+import type { TaskRecord } from '../shared/tasks';
 
 type View = 'quick' | 'dashboard' | 'cases' | 'new-case' | 'edit-case' | 'clients' | 'new-client' | 'client-detail' | 'edit-client' | 'documents' | 'evidence' | 'tasks' | 'settings' | 'search';
 
@@ -52,6 +59,19 @@ function AppContent(): ReactElement {
   const [caseDetailTab, setCaseDetailTab] = useState<CaseDetailTab>('overview');
   const [page, setPage] = useState(() => new Map<string, unknown>());
   const [target, setTarget] = useState<string>();
+  const [quickRecord, setQuickRecord] = useState<{ initialCaseId: string }>();
+  const [recordToast, setRecordToast] = useState<{ taskId: string; caseId: string | null; caseName: string | null; title: string }>();
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantReader, setAssistantReader] = useState<{ document: DocumentRecord; caseId: string; excerpt: string; key: string }>();
+  const [assistantReturnTick, setAssistantReturnTick] = useState(0);
+  const [assistantSourceNotice, setAssistantSourceNotice] = useState<string>();
+  const [settingsFocus, setSettingsFocus] = useState<'ai' | 'rules'>();
+  const [settingsFocusTick, setSettingsFocusTick] = useState(0);
+  useEffect(() => {
+    if (!recordToast) return undefined;
+    const timer = setTimeout(() => setRecordToast(undefined), 9000);
+    return () => clearTimeout(timer);
+  }, [recordToast]);
   const [resultQuery, setResultQuery] = useState('');
   const composing = useRef(false);
   const [saved, setSaved] = useState(0);
@@ -118,6 +138,12 @@ function AppContent(): ReactElement {
     enter(next);
     setCaseSearch('');
   });
+  const openSettingsSection = (section: 'ai' | 'rules') => {
+    setAssistantOpen(false);
+    setSettingsFocus(section);
+    setSettingsFocusTick((value) => value + 1);
+    switchModule('settings');
+  };
   const restorePage = () => {
     const previous = history.current.pop();
     if (!previous) { root(view === 'client-detail' ? 'clients' : 'cases'); return; }
@@ -153,13 +179,17 @@ function AppContent(): ReactElement {
   }, []);
 
   const navigate = (action: () => void) => requestNavigation(action);
+  // 切回或打开案件时恢复该案最后使用的页签与主动打开的记录（同名材料按记录 ID 区分）。
   const openCase = (record: CaseRecord) => {
     navigate(() => {
       setSelectedCase(record);
       enter('cases');
       void (window.lawyerWorkbench.uiPrefs?.get?.().then(prefs => {
-        setCaseDetailTab(prefs.caseMemory[record.id]?.tab ?? 'overview');
-      }).catch(() => setCaseDetailTab('overview')));
+        const memory = prefs.caseMemory[record.id];
+        const tab = memory?.tab ?? 'overview';
+        setCaseDetailTab(tab);
+        setTarget(memory?.record && recordMatchesTab(memory.record, tab) ? memory.record.id : undefined);
+      }).catch(() => { setCaseDetailTab('overview'); setTarget(undefined); }));
     });
   };
   const selectCase = (record: CaseRecord) => {
@@ -175,22 +205,88 @@ function AppContent(): ReactElement {
       setSelectedCase(record);
       setTarget(undefined);
       void (window.lawyerWorkbench.uiPrefs?.get?.().then(prefs => {
-        setCaseDetailTab(prefs.caseMemory[record.id]?.tab ?? 'overview');
-      }).catch(() => setCaseDetailTab('overview')));
+        const memory = prefs.caseMemory[record.id];
+        const tab = memory?.tab ?? 'overview';
+        setCaseDetailTab(tab);
+        setTarget(memory?.record && recordMatchesTab(memory.record, tab) ? memory.record.id : undefined);
+      }).catch(() => { setCaseDetailTab('overview'); setTarget(undefined); }));
     };
     navigate(apply);
   };
-  const closeActiveTab = (id: string) => {
-    const clear = () => navigate(() => { setSelectedCase(undefined); setCaseDetailTab('overview'); });
-    void (window.lawyerWorkbench.uiPrefs?.get?.().then(prefs => {
-      const remaining = [...prefs.caseTabs.pinned, ...prefs.caseTabs.open].filter(item => item !== id);
-      const nextId = remaining[remaining.length - 1];
-      if (!nextId) { clear(); return undefined; }
-      return window.lawyerWorkbench.cases.get(nextId).then(record => {
-        if (record && !record.deletedAt) navigate(() => { setSelectedCase(record); setCaseDetailTab('overview'); });
-        else clear();
-      }).catch(clear);
-    }).catch(clear));
+  const assistantCase = (view === 'cases' || view === 'edit-case') && selectedCase && !selectedCase.deletedAt
+    ? { id: selectedCase.id, caseName: selectedCase.caseName }
+    : null;
+  const openAssistantSource = async (source: AssistantSource): Promise<void> => {
+    setAssistantSourceNotice(undefined);
+    const caseId = source.caseId;
+    try {
+      if (source.sourceType === 'document') {
+        const record = await window.lawyerWorkbench.documents.get(source.sourceId);
+        if (!record || record.deletedAt) {
+          setAssistantSourceNotice('来源文书已删除或不存在，请人工核实。');
+          return;
+        }
+        const readerCaseId = caseId ?? record.caseId;
+        if (caseId) await openCaseById(caseId, 'documents', record.id);
+        else if (view !== 'cases') await openCaseById(record.caseId, 'documents', record.id);
+        setAssistantReader({ document: record, caseId: readerCaseId, excerpt: source.excerpt, key: `${source.key}:${Date.now()}` });
+        return;
+      }
+      if (source.sourceType === 'evidence' && caseId) {
+        if (!(await openCaseById(caseId, 'evidence', source.sourceId))) setAssistantSourceNotice('来源证据所在案件已删除或无法打开，请人工核实。');
+        return;
+      }
+      if (source.sourceType === 'issue' && caseId) {
+        if (!(await openCaseById(caseId, 'issues', source.sourceId))) setAssistantSourceNotice('来源争议焦点所在案件已删除或无法打开，请人工核实。');
+        return;
+      }
+      if (source.sourceType === 'case') {
+        if (!(await openCaseById(source.sourceId, 'overview'))) setAssistantSourceNotice('来源案件已删除或无法打开，请人工核实。');
+        return;
+      }
+      if (source.sourceType === 'task') {
+        if (caseId) {
+          if (!(await openCaseById(caseId, 'tasks', source.sourceId))) setAssistantSourceNotice('来源任务所在案件已删除或无法打开，请人工核实。');
+        } else {
+          navigate(() => enter('tasks', source.sourceId));
+        }
+        return;
+      }
+      if (source.sourceType === 'calendar_event') {
+        navigate(() => enter('tasks', source.sourceId, new Map<string, unknown>([['section', 'calendar']])));
+        return;
+      }
+      if (source.sourceType === 'client') {
+        const client = await window.lawyerWorkbench.clients.get(source.sourceId);
+        if (!client || client.deletedAt) { setAssistantSourceNotice('来源客户已删除或不存在，请人工核实。'); return; }
+        openClient(client);
+      }
+    } catch {
+      setAssistantSourceNotice('来源材料打开失败，请稍后重试或人工核实。');
+    }
+  };
+  const returnFromAssistantReader = () => {
+    setAssistantReader(undefined);
+    setAssistantReturnTick((value) => value + 1);
+  };
+  const closeActiveTab = async (id: string, remaining?: string[]): Promise<boolean> => {
+    const clear = () => navigate(() => { setSelectedCase(undefined); setCaseDetailTab('overview'); setTarget(undefined); });
+    try {
+      const prefs = await window.lawyerWorkbench.uiPrefs?.get?.();
+      const list = remaining ?? [...(prefs?.caseTabs.pinned ?? []), ...(prefs?.caseTabs.open ?? [])].filter(item => item !== id);
+      const nextId = list[list.length - 1];
+      if (!nextId) { clear(); return true; }
+      const record = await window.lawyerWorkbench.cases.get(nextId);
+      if (!record || record.deletedAt) { clear(); return true; }
+      const memory = prefs?.caseMemory[nextId];
+      const tab = memory?.tab ?? 'overview';
+      const nextTarget = memory?.record && recordMatchesTab(memory.record, tab) ? memory.record.id : undefined;
+      navigate(() => { setSelectedCase(record); setCaseDetailTab(tab); setTarget(nextTarget); });
+      return true;
+    } catch {
+      // 暂时读不到下一个案件：返回 false，由标签栏保留原标签并提示重试。
+      return false;
+    }
   };
   const createCase = () => { navigate(() => { enter('new-case'); setSelectedCase(undefined); }); };
   const saveCase = async (input: CaseInput, more = false) => {
@@ -208,14 +304,16 @@ function AppContent(): ReactElement {
       const record = await window.lawyerWorkbench.cases.get(id);
       if (!record || record.deletedAt) return false;
       let targetTab: CaseDetailTab = tab ?? 'overview';
+      let targetId = materialId;
       if (!tab) {
         try {
           const stored = await window.lawyerWorkbench.uiPrefs?.get?.();
           const memory = stored?.caseMemory[id];
           if (memory?.tab) targetTab = memory.tab;
+          if (!materialId && memory?.record && recordMatchesTab(memory.record, targetTab)) targetId = memory.record.id;
         } catch { targetTab = 'overview'; }
       }
-      navigate(() => { setSelectedCase(record); setCaseDetailTab(targetTab); enter('cases', materialId); });
+      navigate(() => { setSelectedCase(record); setCaseDetailTab(targetTab); enter('cases', targetId); });
       return true;
     } catch {
       return false;
@@ -225,18 +323,48 @@ function AppContent(): ReactElement {
     if (kind === '案件') return createCase();
     if (kind === '客户') return createClient();
     const related = view === 'cases' || view === 'edit-case'
-      ? selectedCase?.id : page.get('case');
+      ? selectedCase?.id ?? '' : String(page.get('case') ?? '');
+    if (kind === '任务') {
+      // 快捷记录：不离开当前页面，拨开来电就能先写下来，再决定归属案件。
+      setQuickRecord({ initialCaseId: related });
+      return;
+    }
     if (view === 'quick' && target === kind) {
       document.querySelector<HTMLInputElement>('main form input')?.focus();
       return;
     }
     navigate(() => enter('quick', kind, new Map([['case', related]])));
   };
+  const openQuickRecordTask = async (toast: { taskId: string; caseId: string | null }) => {
+    setRecordToast(undefined);
+    if (toast.caseId) {
+      const opened = await openCaseById(toast.caseId, 'tasks', toast.taskId);
+      if (opened) return;
+    }
+    navigate(() => enter('tasks', toast.taskId));
+  };
+  const quickRecordSaved = (task: TaskRecord, caseName: string | null) => {
+    setQuickRecord(undefined);
+    setRecordToast({ taskId: task.id, caseId: task.caseId, caseName, title: task.title });
+    notifySave();
+  };
   const openVisit = (visit: Visit) => {
     if (visit.type === '案件') { void openCaseById(visit.id); return; }
     void window.lawyerWorkbench.clients.get(visit.id).then(client => {
       if (client && !client.deletedAt) openClient(client);
     }).catch(() => setStartupError('客户加载失败，请重试。'));
+  };
+  // 首页「最近访问 · 继续查看」：返回 false 时入口保留在原地，用户可再次点击重试。
+  const resumeVisit = async (visit: Visit): Promise<boolean> => {
+    if (visit.type === '案件') return openCaseById(visit.id);
+    try {
+      const client = await window.lawyerWorkbench.clients.get(visit.id);
+      if (!client || client.deletedAt) return false;
+      openClient(client);
+      return true;
+    } catch {
+      return false;
+    }
   };
   useShortcuts({
     search: () => {
@@ -299,8 +427,21 @@ function AppContent(): ReactElement {
     searchInputRef.current?.blur();
   };
 
+  // AI 小助理全局快捷键：Ctrl+Shift+A 打开/收起右侧抽屉；输入法组词期间不触发。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        setAssistantOpen((current) => !current);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return <ErrorBoundary><div className="application-shell"><aside className="sidebar" aria-label="主导航"><div className="brand"><ShieldCheck size={22} aria-hidden="true" /><span>律师工作台</span></div><nav>{navigationItems.map(({ label, icon: Icon, view: itemView }) => <button className={itemView === view || (itemView === 'cases' && ['new-case', 'edit-case'].includes(view)) || (itemView === 'clients' && ['new-client', 'client-detail', 'edit-client'].includes(view)) ? 'nav-item active' : 'nav-item'} type="button" key={label} disabled={!itemView} onClick={() => itemView && switchModule(itemView)}><Icon size={18} aria-hidden="true" /><span>{label}</span></button>)}</nav><div className="sidebar-footer"><button className={view === 'settings' ? 'nav-item active' : 'nav-item'} type="button" title="设置" onClick={() => switchModule('settings')}><Settings size={18} aria-hidden="true" /><span>设置</span></button></div></aside>
-    <section className="workspace"><header className="topbar"><form className="global-search" onSubmit={submitSearch}><Search size={18} aria-hidden="true" /><input ref={searchInputRef} maxLength={200} autoComplete="off" aria-label="全局搜索案件、客户、文书、证据、争议焦点、任务和日程" onCompositionStart={() => { composing.current = true; }} onCompositionEnd={event => { composing.current = false; if (view === 'search') setResultQuery(event.currentTarget.value.trim()); }} value={caseSearch} onChange={(event) => { setCaseSearch(event.target.value); if (!composing.current && view === 'search') setResultQuery(event.target.value.trim()); }} onKeyDown={handleSearchEscape} placeholder="搜索案件、客户、文书、证据或争议焦点" /><kbd>Ctrl K</kbd></form><QuickMenu create={quick} />
+    <section className="workspace"><header className="topbar"><form className="global-search" onSubmit={submitSearch}><Search size={18} aria-hidden="true" /><input ref={searchInputRef} maxLength={200} autoComplete="off" aria-label="全局搜索案件、客户、文书、证据、争议焦点、任务和日程" onCompositionStart={() => { composing.current = true; }} onCompositionEnd={event => { composing.current = false; if (view === 'search') setResultQuery(event.currentTarget.value.trim()); }} value={caseSearch} onChange={(event) => { setCaseSearch(event.target.value); if (!composing.current && view === 'search') setResultQuery(event.target.value.trim()); }} onKeyDown={handleSearchEscape} placeholder="搜索案件、客户、文书、证据或争议焦点" /><kbd>Ctrl K</kbd></form><QuickMenu create={quick} /><button type="button" className={assistantOpen ? 'assistant-trigger active' : 'assistant-trigger'} aria-expanded={assistantOpen} aria-controls="assistant-drawer" aria-keyshortcuts="Control+Shift+A" title="AI 小助理（Ctrl+Shift+A）" onClick={() => setAssistantOpen((current) => !current)}><Sparkles size={16} aria-hidden="true" /> AI 小助理<kbd>Ctrl Shift A</kbd></button>
     <span className="local-status" data-tone={dirtyCount > 0 ? 'warn' : savingCount > 0 ? 'busy' : 'ok'} title="本地工作区状态">
       <i className="dot" aria-hidden="true" />
       {dirtyCount > 0 ? dirtyCount + ' 处未保存' : savingCount > 0 ? '正在保存' : '本地就绪'}
@@ -317,6 +458,12 @@ function AppContent(): ReactElement {
     }} />}<ThemeToggle onError={setStartupError} /><button className="settings-button" type="button" title="设置" aria-label="设置" onClick={() => switchModule('settings')}><Settings size={19} aria-hidden="true" /></button></header><main className="content"><PageState.Provider value={page}>
       {((view === 'tasks' && target) || view === 'search') && <button className="back-link" onClick={back}>返回上一页</button>}
       {saved > 0 && <span role="status" className="saved-toast">已保存</span>}
+      {recordToast && <div className="record-toast" role="status">
+        <span>{recordToast.caseId ? `已记入${recordToast.caseName ?? '所属案件'}` : '已保存任务'}</span>
+        <span aria-hidden="true"> · </span>
+        <button type="button" className="text-button" onClick={() => void openQuickRecordTask(recordToast)}>查看任务</button>
+      </div>}
+      {quickRecord && <QuickRecordLayer initialCaseId={quickRecord.initialCaseId} onClose={() => setQuickRecord(undefined)} onSaved={quickRecordSaved} />}
       {askUpdates && view === 'dashboard' && !reading && !offerGreeting && !startupError && startupState &&
         <div className="update-prompt">下次有新版时提醒你吗？开启后，启动时会向 GitHub 查询版本，不上传业务资料。
           <button className="text-button" disabled={updatingChoice} onClick={() => void chooseChecks(true)}>开启提醒</button>
@@ -329,7 +476,8 @@ function AppContent(): ReactElement {
           .then(() => setAvailable('')).catch(() => setStartupError('跳过版本未保存，请重试。'))}>跳过此版本</button>
       </p>}
       {startupError && <p className="startup-warning">{startupError}</p>}
-      {view === 'dashboard' && <CaseDashboardView recent={recent} create={quick} openVisit={openVisit} openSchedule={openSchedule} onCreate={createCase} onOpen={openCase} onBrowse={() => switchModule('cases')} onBrowseClients={() => switchModule('clients')}
+      {assistantSourceNotice && <p className="startup-warning" role="alert">{assistantSourceNotice}</p>}
+      {view === 'dashboard' && <CaseDashboardView recent={recent} create={quick} openVisit={openVisit} onResumeVisit={resumeVisit} openSchedule={openSchedule} onCreate={createCase} onOpen={openCase} onBrowse={() => switchModule('cases')} onBrowseClients={() => switchModule('clients')}
         onOpenClient={(id) => { void window.lawyerWorkbench.clients.get(id).then(client => { if (client && !client.deletedAt) openClient(client); }).catch(() => setStartupError('客户加载失败，请重试。')); }}
         onOpenCaseTarget={(caseId, tab, targetId) => { void openCaseById(caseId, tab, targetId); }}
         onOpenTasks={() => switchModule('tasks')} />}
@@ -347,9 +495,30 @@ function AppContent(): ReactElement {
       {view === 'client-detail' && selectedClient && <ClientDetail key={selectedClient.id} id={selectedClient.id} backLabel={history.current.length ? '返回上一页' : undefined} onBack={back} onEdit={(client) => navigate(() => { setSelectedClient(client); setView('edit-client'); })} onOpenCase={(id) => { void openCaseById(id); }} />}
       {view === 'documents' && <DocumentWorkspace onOpenCase={(id) => { void openCaseById(id); }} />}
       {view === 'evidence' && <EvidenceWorkspace onOpenCase={(id) => { void openCaseById(id); }} />}
-      {view === 'settings' && <SettingsPage onRead={setReading} onChoice={() => { setAskUpdates(false); setAvailable(''); }} available={available} />}
+      {view === 'settings' && <SettingsPage onRead={setReading} onChoice={() => { setAskUpdates(false); setAvailable(''); }} available={available} focusSection={settingsFocus} focusTick={settingsFocusTick} />}
       {view === 'tasks' && <TaskCalendarPage key={target ?? 'list'} targetId={target} onOpenCase={(id) => { void openCaseById(id); }} />}
       {view === 'search' && <GlobalSearchResults key={resultQuery} query={resultQuery} onSchedule={openSchedule} onOpenCase={openCase} onOpenClient={openClient} onOpenCaseWorkspace={openCaseById} />}
       {startupState && <span className="runtime-version">本地数据库结构版本 {startupState.databaseSchemaVersion}</span>}
-    </PageState.Provider></main></section></div></ErrorBoundary>;
+    </PageState.Provider></main></section>
+    <AssistantDrawer
+      open={assistantOpen}
+      onClose={() => setAssistantOpen(false)}
+      currentCase={assistantCase}
+      onOpenSource={(source) => { void openAssistantSource(source); }}
+      onReturnToAnswer={returnFromAssistantReader}
+      returnTick={assistantReturnTick}
+      readerOpen={Boolean(assistantReader)}
+      onOpenSettings={() => openSettingsSection('ai')}
+      onOpenRules={() => openSettingsSection('rules')}
+    />
+    {assistantReader && <FocusReadDialog
+      document={assistantReader.document}
+      caseId={assistantReader.caseId}
+      highlightExcerpt={assistantReader.excerpt}
+      highlightKey={assistantReader.key}
+      persistReadingState={false}
+      onClose={() => setAssistantReader(undefined)}
+      onReturnToAnswer={returnFromAssistantReader}
+    />}
+  </div></ErrorBoundary>;
 }

@@ -7,13 +7,16 @@ import { defaultHomeLayout, defaultUiPreferences, type HomeModuleId, type HomeMo
 import type { QuickAction, Visit } from '../components/quick-actions';
 import type { CaseDetailTab } from '../cases/case-detail';
 import { HomeLayout } from './home-layout';
-import { DeadlinesModule, HearingsModule, HomeKpiTiles, QuickActionsModule, RecentCasesModule, RecentClientsModule, RecentDocumentsModule, RecentMaterialsModule, RecentVisitsModule, StatsModule, TimelineModule, type EvidenceDashboardData, type HomeData, type HomeHandlers } from './home-modules';
+import { DeadlinesModule, HearingsModule, HomeKpiTiles, QuickActionsModule, RecentCasesModule, RecentClientsModule, RecentDocumentsModule, RecentMaterialsModule, RecentVisitsModule, StatsModule, TimelineModule, type DashboardVisit, type EvidenceDashboardData, type HomeData, type HomeHandlers } from './home-modules';
+import { resolveVisitResume } from './visit-resume';
 import { SkeletonList, useDelayedLoading } from '../components/skeleton';
 
 interface CaseDashboardProps {
   recent?: Visit[];
   create?: (action: QuickAction) => void;
   openVisit?: (visit: Visit) => void;
+  /** 续办入口：打开案件并回到上次的页签与记录；返回 false 时入口保留可重试。 */
+  onResumeVisit?: (visit: Visit) => Promise<boolean>;
   openSchedule?: (id: string, startAt?: string) => void;
   onCreate(): void;
   onOpen(record: CaseRecord): void;
@@ -26,7 +29,7 @@ interface CaseDashboardProps {
 
 interface UndoEntry { id: string; title: string; }
 
-export function CaseDashboardView({ recent, create, openVisit, openSchedule, onCreate, onOpen, onBrowse, onBrowseClients, onOpenClient, onOpenCaseTarget, onOpenTasks }: CaseDashboardProps): ReactElement {
+export function CaseDashboardView({ recent, create, openVisit, onResumeVisit, openSchedule, onCreate, onOpen, onBrowse, onBrowseClients, onOpenClient, onOpenCaseTarget, onOpenTasks }: CaseDashboardProps): ReactElement {
   const [data, setData] = useState<HomeData>();
   const [prefs, setPrefs] = useState<UiPreferences>(defaultUiPreferences());
   const [error, setError] = useState<string>();
@@ -74,17 +77,22 @@ export function CaseDashboardView({ recent, create, openVisit, openSchedule, onC
     let active = true;
     const api = window.lawyerWorkbench;
     void Promise.all((recent ?? []).map(async visit => {
-      const record = await (visit.type === '案件' ? api.cases : api.clients).get(visit.id);
-      if (!record || record.deletedAt) return null;
-      return { ...visit, name: 'caseName' in record ? record.caseName : record.name };
+      try {
+        const record = await (visit.type === '案件' ? api.cases : api.clients).get(visit.id);
+        if (!record || record.deletedAt) return null;
+        const base = { ...visit, name: 'caseName' in record ? record.caseName : record.name };
+        if (visit.type !== '案件') return base as DashboardVisit;
+        const resume = await resolveVisitResume(visit.id, prefs.caseMemory[visit.id]);
+        return { ...base, resume: resume ?? undefined } as DashboardVisit;
+      } catch { return null; }
     })).then(rows => {
       if (!active) return;
-      const named = rows.filter((row): row is Visit & { name: string } => row !== null);
+      const named = rows.filter((row): row is DashboardVisit => row !== null);
       setData(current => ({ ...current, visits: named }));
     })
       .catch(() => { if (active) setData(current => ({ ...current, visits: [] })); });
     return () => { active = false; };
-  }, [recent]);
+  }, [recent, prefs.caseMemory]);
 
   useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
 
@@ -163,6 +171,7 @@ export function CaseDashboardView({ recent, create, openVisit, openSchedule, onC
   const handlers: HomeHandlers = {
     create: (action: QuickAction) => create?.(action),
     openVisit: (visit: Visit) => openVisit?.(visit),
+    resumeVisit: async (visit: DashboardVisit) => (onResumeVisit ? onResumeVisit(visit) : (openVisit?.(visit), true)),
     openSchedule: (id: string, startAt?: string) => openSchedule?.(id, startAt),
     onOpen,
     onBrowse,

@@ -20,7 +20,7 @@ const gate = new WorkspaceMaintenanceGate();
 const database = new DatabaseConnection(join(root, 'data', 'workbench.db'), undefined, undefined, gate);
 const files = new LocalFileStorageService(join(root, 'files'), undefined, gate);
 await database.initialize();
-await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 8, workspaceId });
+await new WorkspaceIdentityStore().createMarker({ dataRoot: root, environment: 'test', schemaVersion: 11, workspaceId });
 await new AppConfigurationStore(getConfigurationPath(root), gate).load();
 const caseRecord = await new CaseService(database).create({
   caseName: '备份发布故障案件', caseNumber: null, caseType: '民事', status: '审理中', court: null, judge: null,

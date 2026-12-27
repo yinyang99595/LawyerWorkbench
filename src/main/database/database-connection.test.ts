@@ -19,11 +19,11 @@ describe('DatabaseConnection', () => {
     const databasePath = join(directory, 'data', 'workbench.db');
 
     const firstConnection = new DatabaseConnection(databasePath);
-    expect(await firstConnection.initialize()).toBe(8);
+    expect(await firstConnection.initialize()).toBe(11);
     await firstConnection.close();
 
     const secondConnection = new DatabaseConnection(databasePath);
-    expect(await secondConnection.initialize()).toBe(8);
+    expect(await secondConnection.initialize()).toBe(11);
     await secondConnection.close();
   });
 

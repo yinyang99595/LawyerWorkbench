@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -77,4 +77,32 @@ it('reports saving ahead of dirty when multiple editors are registered', async (
   await userEvent.type(screen.getAllByLabelText('草稿内容')[1], 'Y');
   listener?.({ requestId: 3 });
   expect(respondToClose).toHaveBeenLastCalledWith(3, 'saving');
+});
+
+it('waits for registered close flushes before answering and blocks silent close when a flush fails', async () => {
+  const respondToClose = vi.fn();
+  let listener: ((request: { requestId: number }) => void) | undefined;
+  Object.defineProperty(window, 'lawyerWorkbench', { configurable: true, value: { system: { onCloseRequested: vi.fn((nextListener) => { listener = nextListener; return vi.fn(); }), respondToClose } } });
+  let finishFlush: () => void = () => undefined;
+  let markStarted: () => void = () => undefined;
+  const flushStarted = new Promise<void>((resolve) => { markStarted = resolve; });
+  let shouldFail = false;
+  function FlushHarness(): React.ReactElement {
+    const { registerCloseFlush } = useUnsavedChangesNavigation();
+    useEffect(() => registerCloseFlush(() => { markStarted(); return new Promise<void>((resolve, reject) => { finishFlush = () => (shouldFail ? reject(new Error('disk')) : resolve()); }); }), [registerCloseFlush]);
+    return <></>;
+  }
+  render(<UnsavedChangesProvider><FlushHarness /></UnsavedChangesProvider>);
+  listener?.({ requestId: 4 });
+  await flushStarted;
+  expect(respondToClose).not.toHaveBeenCalled();
+  finishFlush();
+  await vi.waitFor(() => expect(respondToClose).toHaveBeenLastCalledWith(4, 'clean'));
+
+  shouldFail = true;
+  listener?.({ requestId: 5 });
+  await Promise.resolve();
+  expect(respondToClose).toHaveBeenCalledTimes(1);
+  finishFlush();
+  await vi.waitFor(() => expect(respondToClose).toHaveBeenLastCalledWith(5, 'dirty'));
 });

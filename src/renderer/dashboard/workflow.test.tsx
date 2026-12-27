@@ -26,7 +26,12 @@ beforeEach(() => {
     list: async () => ({ items: [record, second], total: 2 }) },
     clients: { getDashboard: async () => ({ recentUpdatedClients: [] }), list: async () => empty, create: createClient },
     dashboard: { get: async () => ({ recentEvidence: [], recentIssues: [] }) },
-    tasks: { setStatus, create, list: async () => empty }, calendar: { create }, evidence: { create }
+    tasks: { setStatus, create, createFromDraft: create, list: async () => empty }, calendar: { create }, evidence: { create },
+    taskDrafts: {
+      get: async () => null,
+      save: async (input: { key: string; id?: string | null; title: string; caseId?: string | null; dueDate?: string | null }) => ({ key: input.key, id: input.id ?? 'draft-1', title: input.title, caseId: input.caseId ?? null, dueDate: input.dueDate ?? null, updatedAt: new Date().toISOString() }),
+      remove: async () => undefined
+    }
   } });
 });
 afterEach(cleanup);
@@ -46,7 +51,34 @@ it('keeps a failed task, then completes it and opens a hearing with session hist
   await waitFor(() => expect(screen.getAllByText('庭审案件')).toHaveLength(2));
 });
 
-it.each(['任务', '日程', '证据'])('prefills an editable case for %s, preserves failed input and continues', async kind => {
+it('opens quick record from a case without leaving the page, lets the user pick another case and shows where it was filed', async () => {
+  create.mockResolvedValueOnce({ id: 't-new', title: '明天下午客户送收据', caseId: 'b', status: '待处理', priority: '普通', dueDate: null });
+  render(<App />);
+  await userEvent.click(await screen.findByText('庭审案件'));
+  await screen.findByText('返回上一页');
+  await userEvent.click(screen.getByText(/快速新建/));
+  await userEvent.click(screen.getByText('新建任务'));
+  const dialog = await screen.findByRole('dialog', { name: '快捷记录任务' });
+  expect(dialog).toBeTruthy();
+  const input = screen.getByLabelText('记录内容');
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  await userEvent.type(input, '明天下午客户送收据');
+  const picker = screen.getByLabelText('归属案件');
+  await waitFor(() => expect(picker.getAttribute('data-value')).toBe('a'));
+  await waitFor(() => expect(screen.getByText('归属：', { exact: false }).textContent).toContain('庭审案件'));
+  await pickSelectOption(picker, '其他案件');
+  await waitFor(() => expect(screen.getByText('归属：', { exact: false }).textContent).toContain('其他案件'));
+  await userEvent.click(input);
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: '明天下午客户送收据', caseId: 'b', dueDate: null })));
+  expect(await screen.findByText('已记入其他案件')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '查看任务' })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '快捷记录任务' })).toBeNull());
+  // 记录后仍停留在原案件页，不跳走。
+  expect(screen.getByText('返回上一页')).toBeTruthy();
+});
+
+it.each(['日程', '证据'])('prefills an editable case for %s, preserves failed input and continues', async kind => {
   render(<App />);
   await userEvent.click(await screen.findByText('庭审案件'));
   await screen.findByText('返回上一页');

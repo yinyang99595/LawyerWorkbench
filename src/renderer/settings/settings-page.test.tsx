@@ -7,7 +7,8 @@ import { SettingsPage } from './settings-page';
 import { pickSelectOption } from '../test-utils/custom-select';
 
 const settings = { get: vi.fn(), update: vi.fn(), createBackup: vi.fn(), restoreBackup: vi.fn() };
-beforeEach(() => { vi.clearAllMocks(); settings.get.mockResolvedValue({ version: 1, language: 'zh-CN', theme: 'system', backupDirectory: null }); settings.update.mockResolvedValue({ version: 1, language: 'zh-CN', theme: 'dark', backupDirectory: null }); settings.createBackup.mockResolvedValue({ createdAt: '2026-09-13T00:00:00.000Z', databaseSchemaVersion: 8, entryCount: 3 }); Object.defineProperty(window, 'lawyerWorkbench', { configurable: true, value: { settings } }); });
+const assistant = { getRules: vi.fn(), saveRules: vi.fn(), resetRules: vi.fn() };
+beforeEach(() => { vi.clearAllMocks(); settings.get.mockResolvedValue({ version: 1, language: 'zh-CN', theme: 'system', backupDirectory: null }); settings.update.mockResolvedValue({ version: 1, language: 'zh-CN', theme: 'dark', backupDirectory: null }); settings.createBackup.mockResolvedValue({ createdAt: '2026-09-13T00:00:00.000Z', databaseSchemaVersion: 8, entryCount: 3 }); assistant.getRules.mockResolvedValue({ builtin: '内置规则内容', content: '内置规则内容', customized: false, updatedAt: null }); Object.defineProperty(window, 'lawyerWorkbench', { configurable: true, value: { settings, assistant } }); });
 afterEach(cleanup);
 
 it('loads, saves configuration and creates a backup only through Preload', async () => {
