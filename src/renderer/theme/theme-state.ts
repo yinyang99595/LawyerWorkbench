@@ -7,17 +7,21 @@ import {
   useRef,
   useState
 } from 'react';
-import type { AppConfiguration } from '../../shared/settings';
+import type { AppConfiguration, ThemeTransition } from '../../shared/settings';
 
 export type ThemePreference = AppConfiguration['theme'];
 export type EffectiveTheme = 'light' | 'dark';
+export type { ThemeTransition };
 
 export interface ThemeController {
   /** 持久化的用户偏好：跟随系统 / 浅色 / 深色 */
   preference: ThemePreference;
   /** 当前实际生效主题（system 已按 matchMedia 解析为 light 或 dark） */
   effectiveTheme: EffectiveTheme;
+  /** 主题切换动画：水墨扩散（默认）或 Sun / Moon 图标轻切换 */
+  transition: ThemeTransition;
   setPreference(next: ThemePreference): Promise<void>;
+  setTransition(next: ThemeTransition): Promise<void>;
   toggleTheme(origin?: { x: number; y: number }): Promise<void>;
 }
 
@@ -30,6 +34,10 @@ function isThemePreference(value: unknown): value is ThemePreference {
   return value === 'system' || value === 'light' || value === 'dark';
 }
 
+function isThemeTransition(value: unknown): value is ThemeTransition {
+  return value === 'ink' || value === 'icon';
+}
+
 function darkMediaQuery(): MediaQueryList | undefined {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
   return window.matchMedia(DARK_QUERY);
@@ -38,6 +46,10 @@ function darkMediaQuery(): MediaQueryList | undefined {
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+function htmlPrefersReducedMotion(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.classList.contains('reduced-motion');
 }
 
 /** 将持久化偏好解析为当前实际生效主题。 */
@@ -49,6 +61,11 @@ export function resolveEffectiveTheme(preference: ThemePreference): EffectiveThe
 function applyThemeAttribute(theme: EffectiveTheme): void {
   if (typeof document === 'undefined') return;
   document.documentElement.dataset.theme = theme;
+}
+
+function applyTransitionAttribute(transition: ThemeTransition): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.themeTransition = transition;
 }
 
 function clearInkVariables(): void {
@@ -79,8 +96,10 @@ export function inkRadius(x: number, y: number, width: number, height: number): 
 export function useThemeControllerState(): ThemeController {
   const [preference, setPreferenceState] = useState<ThemePreference>('system');
   const [effectiveTheme, setEffectiveThemeState] = useState<EffectiveTheme>(() => resolveEffectiveTheme('system'));
+  const [transition, setTransitionState] = useState<ThemeTransition>('ink');
   const preferenceRef = useRef<ThemePreference>('system');
   const effectiveRef = useRef<EffectiveTheme>(effectiveTheme);
+  const transitionRef = useRef<ThemeTransition>('ink');
 
   const commitTheme = useCallback((nextPreference: ThemePreference): EffectiveTheme => {
     const nextEffective = resolveEffectiveTheme(nextPreference);
@@ -92,9 +111,16 @@ export function useThemeControllerState(): ThemeController {
     return nextEffective;
   }, []);
 
+  const commitTransition = useCallback((nextTransition: ThemeTransition): void => {
+    transitionRef.current = nextTransition;
+    setTransitionState(nextTransition);
+    applyTransitionAttribute(nextTransition);
+  }, []);
+
   // 初次挂载：先按系统外观落一个明确主题，再读取已持久化偏好。
   useEffect(() => {
     applyThemeAttribute(resolveEffectiveTheme(preferenceRef.current));
+    applyTransitionAttribute(transitionRef.current);
     let active = true;
     const settingsApi = window.lawyerWorkbench?.settings;
     if (!settingsApi?.get) {
@@ -104,9 +130,10 @@ export function useThemeControllerState(): ThemeController {
     void settingsApi.get().then((configuration) => {
       if (!active) return;
       commitTheme(isThemePreference(configuration?.theme) ? configuration.theme : 'system');
+      commitTransition(isThemeTransition(configuration?.themeTransition) ? configuration.themeTransition : 'ink');
     }).catch(() => { if (active) applyThemeAttribute(resolveEffectiveTheme(preferenceRef.current)); });
     return () => { active = false; };
-  }, [commitTheme]);
+  }, [commitTheme, commitTransition]);
 
   // 偏好为 system 时，跟随操作系统外观变化实时更新生效主题。
   useEffect(() => {
@@ -123,10 +150,16 @@ export function useThemeControllerState(): ThemeController {
     return () => media.removeEventListener('change', onChange);
   }, []);
 
-  const persist = useCallback(async (next: ThemePreference): Promise<void> => {
+  const persistTheme = useCallback(async (next: ThemePreference): Promise<void> => {
     const settingsApi = window.lawyerWorkbench?.settings;
     if (!settingsApi?.update) throw new Error('主题设置接口不可用');
     await settingsApi.update({ theme: next });
+  }, []);
+
+  const persistTransition = useCallback(async (next: ThemeTransition): Promise<void> => {
+    const settingsApi = window.lawyerWorkbench?.settings;
+    if (!settingsApi?.update) throw new Error('主题设置接口不可用');
+    await settingsApi.update({ themeTransition: next });
   }, []);
 
   const rollback = useCallback((previousPreference: ThemePreference, previousEffective: EffectiveTheme) => {
@@ -143,12 +176,23 @@ export function useThemeControllerState(): ThemeController {
     const previousEffective = effectiveRef.current;
     commitTheme(next);
     try {
-      await persist(next);
+      await persistTheme(next);
     } catch (error) {
       if (preferenceRef.current === next) rollback(previousPreference, previousEffective);
       throw error;
     }
-  }, [commitTheme, persist, rollback]);
+  }, [commitTheme, persistTheme, rollback]);
+
+  const setTransition = useCallback(async (next: ThemeTransition): Promise<void> => {
+    const previousTransition = transitionRef.current;
+    commitTransition(next);
+    try {
+      await persistTransition(next);
+    } catch (error) {
+      if (transitionRef.current === next) commitTransition(previousTransition);
+      throw error;
+    }
+  }, [commitTransition, persistTransition]);
 
   const toggleTheme = useCallback(async (origin?: { x: number; y: number }): Promise<void> => {
     const currentEffective = resolveEffectiveTheme(preferenceRef.current);
@@ -165,7 +209,12 @@ export function useThemeControllerState(): ThemeController {
       applyThemeAttribute(nextEffective);
     };
 
-    const canAnimate = typeof document.startViewTransition === 'function' && !prefersReducedMotion();
+    const useInk = transitionRef.current === 'ink';
+    const canAnimate = useInk
+      && typeof document !== 'undefined'
+      && typeof document.startViewTransition === 'function'
+      && !prefersReducedMotion()
+      && !htmlPrefersReducedMotion();
     let cancelled = false;
     if (canAnimate) {
       const { width, height } = viewportSize();
@@ -191,16 +240,23 @@ export function useThemeControllerState(): ThemeController {
     }
 
     try {
-      await persist(nextPreference);
+      await persistTheme(nextPreference);
     } catch (error) {
       cancelled = true;
       clearInkVariables();
       if (preferenceRef.current === nextPreference) rollback(previousPreference, previousEffective);
       throw error;
     }
-  }, [persist, rollback]);
+  }, [persistTheme, rollback]);
 
-  return useMemo(() => ({ preference, effectiveTheme, setPreference, toggleTheme }), [preference, effectiveTheme, setPreference, toggleTheme]);
+  return useMemo(() => ({ preference, effectiveTheme, transition, setPreference, setTransition, toggleTheme }), [
+    preference,
+    effectiveTheme,
+    transition,
+    setPreference,
+    setTransition,
+    toggleTheme
+  ]);
 }
 
 export function useOptionalTheme(): ThemeController | null {

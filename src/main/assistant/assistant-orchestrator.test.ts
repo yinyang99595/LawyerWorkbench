@@ -10,6 +10,7 @@ import { DatabaseConnection, type SqlParameter } from '../database/database-conn
 import { EvidenceIssueService } from '../evidence/evidence-issue-service';
 import { DeepSeekConfigService, type SecretCipher } from '../ai/deepseek-config-service';
 import { DeepSeekClient } from '../ai/deepseek-client';
+import { AiClient } from '../ai/ai-client';
 import { ApplicationLogger } from '../logging/logger';
 import type { FileStorageService } from '../storage/file-storage-service';
 import { WorkspaceMaintenanceGate } from '../storage/workspace-maintenance-gate';
@@ -316,7 +317,7 @@ describe('AssistantOrchestrator（本地测试服务）', () => {
       expect(prepared.userPrompt).toBeNull();
       expect(prepared.localAnswer).toContain('甲案庭前会议');
       expect(prepared.localAnswer).toContain('[S1]');
-      expect(prepared.localAnswer).toContain('未调用 DeepSeek');
+      expect(prepared.localAnswer).toContain('未调用 AI 服务');
       const requestId = '44444444-4444-4444-8444-444444444441';
       const saved = await f.orchestrator.send(startInput(baseInput(f.caseA.id, { query: '今天的日程安排是什么' }), requestId));
       expect(saved.kind).toBe('completed');
@@ -455,4 +456,117 @@ describe('AssistantOrchestrator（本地测试服务）', () => {
       await f.db.close();
     }
   });
+  it('切换当前生效厂商为通义千问后，流式问答走统一适配器且不发送 DeepSeek 专属参数', async () => {
+    const f = await createFixture();
+    try {
+      const server = await startServer((_request, res) => {
+        sseStart(res);
+        sseDelta(res, '通义千问测试回复 [S1]。');
+        sseEnd(res);
+      });
+      const saved = await f.config.save({ provider: 'qwen', baseUrl: server.baseUrl, model: 'qwen3.8-flash', apiKey: 'sk-qwen-own-key-111' });
+      expect(saved).toMatchObject({ activeProvider: 'qwen', activeProviderLabel: '通义千问' });
+      expect(saved.providers.find((item) => item.id === 'deepseek')?.configured).toBe(true);
+      expect(saved.providers.find((item) => item.id === 'qwen')?.configured).toBe(true);
+
+      const options = await f.orchestrator.getOptions({ caseId: f.caseA.id });
+      expect(options).toMatchObject({ configured: true, provider: 'qwen', providerLabel: '自定义 通义千问 API 地址', defaultModel: 'qwen3.8-flash' });
+      expect(options.models.map((item) => item.value)).toEqual(['qwen3.8-flash', 'qwen4-max']);
+
+      // 不属于当前生效厂商的模型必须被拒绝，而不是静默发给第三方服务。
+      await expect(f.orchestrator.send(startInput(baseInput(f.caseA.id, { model: 'deepseek-flash' }), '55555555-5555-4555-8555-555555555551')))
+        .rejects.toThrow();
+
+      const waiter = createWaiter();
+      const requestId = '55555555-5555-4555-8555-555555555552';
+      await f.orchestrator.send(
+        startInput(baseInput(f.caseA.id, { model: 'qwen3.8-flash' }), requestId),
+        waiter.emit
+      );
+      const done = await waiter.waitFor((event) => event.requestId === requestId && event.type === 'complete');
+      expect(done.type).toBe('complete');
+      if (done.type === 'complete') expect(done.message.content).toContain('通义千问测试回复');
+      const status = await waiter.waitFor((event) => event.requestId === requestId && event.type === 'status');
+      expect(status.type).toBe('status');
+      if (status.type === 'status') expect(status.message).toContain('通义千问');
+      expect(server.requests.length).toBeGreaterThanOrEqual(1);
+      const body = server.requests[server.requests.length - 1].body;
+      expect(body.model).toBe('qwen3.8-flash');
+      expect(body).not.toHaveProperty('thinking');
+      expect(body).not.toHaveProperty('response_format');
+      expect(body.stream).toBe(true);
+      expect(server.requests[server.requests.length - 1].authorization).toBe('Bearer sk-qwen-own-key-111');
+    } finally { await f.db.close(); }
+  });
+
+  it('当前生效厂商为 Anthropic Claude / Google Gemini 时，AI 小助理流式问答走各自原生 SSE', async () => {
+    const f = await createFixture();
+    try {
+      const server = await startServer((request, res) => {
+        sseStart(res);
+        if (request.url.includes('streamGenerateContent')) {
+          res.write(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: '内部思考', thought: true }] } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: '材料甲记载 5 月 8 日交付 [S1]。' }] } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 } })}\n\n`);
+          res.end();
+          return;
+        }
+        res.write(`data: ${JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '内部思考' } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '材料甲记载 5 月 8 日交付 [S1]。' } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
+        res.end();
+      });
+      // 与生产接线一致：服务默认使用 AiClient 门面；这里显式传入以验证编排器不自行判断协议。
+      const orchestrator = new AssistantOrchestrator(f.db, f.indexer, f.retrieval, f.tools, f.config, f.logger, new AiClient(), () => new Date('2026-12-27T04:00:00.000Z'));
+
+      await f.config.save({ provider: 'anthropic', baseUrl: server.baseUrl, model: 'claude-sonnet-5-6', apiKey: 'sk-ant-assistant-key' });
+      const anthropicOptions = await orchestrator.getOptions({ caseId: f.caseA.id });
+      expect(anthropicOptions).toMatchObject({ configured: true, provider: 'anthropic', providerLabel: '自定义 Anthropic Claude API 地址', defaultModel: 'claude-sonnet-5-6' });
+      const anthropicWaiter = createWaiter();
+      const anthropicRequestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+      await orchestrator.send(
+        startInput(baseInput(f.caseA.id, { model: 'claude-sonnet-5-6', selectedDocumentIds: [f.docA] }), anthropicRequestId),
+        anthropicWaiter.emit
+      );
+      const anthropicDone = await anthropicWaiter.waitFor((event) => event.requestId === anthropicRequestId && event.type === 'complete');
+      expect(anthropicDone.type).toBe('complete');
+      if (anthropicDone.type === 'complete') {
+        expect(anthropicDone.message.content).toContain('材料甲记载 5 月 8 日交付 [S1]。');
+        expect(anthropicDone.message.content).not.toContain('内部思考');
+        expect(anthropicDone.message.citedNumbers).toEqual([1]);
+      }
+      const anthropicSent = server.requests[0];
+      expect(anthropicSent.url).toBe('/v1/messages');
+      expect(anthropicSent.body).toMatchObject({ stream: true, model: 'claude-sonnet-5-6' });
+      expect(anthropicSent.body).not.toHaveProperty('response_format');
+      expect(anthropicSent.body).not.toHaveProperty('thinking');
+      expect(anthropicSent.rawBody).not.toContain('sk-ant-assistant-key');
+
+      await f.config.save({ provider: 'gemini', baseUrl: server.baseUrl, model: 'gemini-3.8-flash', apiKey: 'sk-gemini-assistant-key' });
+      const geminiOptions = await orchestrator.getOptions({ caseId: f.caseA.id });
+      expect(geminiOptions).toMatchObject({ configured: true, provider: 'gemini', providerLabel: '自定义 Google Gemini API 地址', defaultModel: 'gemini-3.8-flash' });
+      const geminiWaiter = createWaiter();
+      const geminiRequestId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+      await orchestrator.send(
+        startInput(baseInput(f.caseA.id, { model: 'gemini-3.8-flash', selectedDocumentIds: [f.docA] }), geminiRequestId),
+        geminiWaiter.emit
+      );
+      const geminiDone = await geminiWaiter.waitFor((event) => event.requestId === geminiRequestId && event.type === 'complete');
+      expect(geminiDone.type).toBe('complete');
+      if (geminiDone.type === 'complete') {
+        expect(geminiDone.message.content).toContain('材料甲记载 5 月 8 日交付 [S1]。');
+        expect(geminiDone.message.content).not.toContain('内部思考');
+        expect(geminiDone.message.citedNumbers).toEqual([1]);
+      }
+      const geminiSent = server.requests[1];
+      expect(geminiSent.url).toBe('/models/gemini-3.8-flash:streamGenerateContent?alt=sse');
+      expect(geminiSent.authorization).toBe('');
+      expect(geminiSent.body).not.toHaveProperty('response_format');
+      expect((geminiSent.body.generationConfig as Record<string, unknown>)).not.toHaveProperty('responseMimeType');
+      expect(geminiSent.rawBody).not.toContain('sk-gemini-assistant-key');
+    } finally { await f.db.close(); }
+  });
+
 });

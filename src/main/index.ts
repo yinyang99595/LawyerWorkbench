@@ -12,7 +12,7 @@ import { EvidenceIssueService } from './evidence/evidence-issue-service';
 import { EvidenceFileService } from './evidence/evidence-file-service';
 import { TaskCalendarService } from './tasks/task-calendar-service';
 import { TaskDraftService } from './tasks/task-draft-service';
-import { DeepSeekConfigService } from './ai/deepseek-config-service';
+import { AiConfigService } from './ai/ai-config-service';
 import { CaseSummaryService } from './ai/case-summary-service';
 import { SearchIndexService } from './assistant/search-index-service';
 import { RetrievalService } from './assistant/retrieval-service';
@@ -52,7 +52,7 @@ let evidenceFileService: EvidenceFileService | undefined;
 let settingsService: SettingsService | undefined;
 let taskCalendarService: TaskCalendarService | undefined;
 let taskDraftService: TaskDraftService | undefined;
-let aiConfigService: DeepSeekConfigService | undefined;
+let aiConfigService: AiConfigService | undefined;
 let caseSummaryService: CaseSummaryService | undefined;
 let searchIndexService: SearchIndexService | undefined;
 let assistantService: AssistantOrchestrator | undefined;
@@ -140,7 +140,7 @@ async function bootstrap(): Promise<StartupState> {
     await searchIndexService.ensureInitialized().catch(async (error) => {
       await logger?.write('error', 'search_index_initialization_failed', error instanceof Error ? error.message : 'unknown_error');
     });
-    aiConfigService = new DeepSeekConfigService(directories.root, maintenanceGate);
+    aiConfigService = new AiConfigService(directories.root, maintenanceGate);
     caseSummaryService = new CaseSummaryService(aiConfigService, caseService, documentService, evidenceService, undefined, undefined, logger);
     const retrievalService = new RetrievalService(database, searchIndexService);
     const toolRegistry = new ToolRegistry(retrievalService, database, logger);

@@ -50,7 +50,7 @@ describe(`styles.css 关键契约(${cssPath})`, () => {
   });
 
   it('动效令牌全部接线,并在减少动效模式下归零', () => {
-    const durations = ['--dur-press', '--dur-hover', '--dur-select', '--dur-tab', '--dur-list', '--dur-drawer', '--dur-modal', '--dur-page', '--dur-layout'];
+    const durations = ['--dur-press', '--dur-hover', '--dur-select', '--dur-tab-indicator', '--dur-list', '--dur-overlay-in', '--dur-modal', '--dur-page', '--dur-layout'];
     for (const token of durations) {
       expect(styles).toContain(token);
       expect(styles).toMatch(new RegExp(`var\\(${token}\\)`));
@@ -275,5 +275,273 @@ describe('0.2.5 收口契约', () => {
     expect(popover).toMatch(/position:\s*fixed/);
     // 宽度上限与内容放宽由组件内联样式按视口边距计算（max-width / width: max-content），此处锁定组件测试覆盖。
     expect(readFileSync(resolve(process.cwd(), 'src/renderer/components/custom-select.tsx'), 'utf8')).toMatch(/width:\s*'max-content'/);
+  });
+});
+
+/* ===== 0.3.0 多厂商接入面板 / 侧栏导航语义动效 / 克制微交互契约 ===== */
+describe('0.3.0 动效与令牌契约', () => {
+  const root = declarationsFor(':root');
+  const tailMotion = styles.slice(styles.indexOf('0.3.0 侧栏导航图标语义动效'));
+
+  it('导航与微交互动效令牌存在，且侧栏时长符合克制的区间', () => {
+    for (const token of [
+      '--dur-nav-icon:', '--dur-nav-briefcase:', '--dur-nav-folder:', '--dur-nav-users:', '--dur-nav-file:',
+      '--dur-nav-calendar:', '--dur-nav-settings:', '--ease-nav-icon:', '--press-scale:', '--press-scale-icon:',
+      '--dur-task-leave:', '--dur-tab-indicator:', '--dur-overlay-in:', '--overlay-enter-offset:'
+    ]) {
+      expect(root).toContain(token);
+    }
+    const briefcase = Number(/(\d+)ms/.exec(token(root, '--dur-nav-briefcase'))?.[1]);
+    const folder = Number(/(\d+)ms/.exec(token(root, '--dur-nav-folder'))?.[1]);
+    const taskLeave = Number(/(\d+)ms/.exec(token(root, '--dur-task-leave'))?.[1]);
+    expect(briefcase).toBeGreaterThanOrEqual(380);
+    expect(briefcase).toBeLessThanOrEqual(450);
+    expect(folder).toBeGreaterThanOrEqual(280);
+    expect(folder).toBeLessThanOrEqual(320);
+    expect(taskLeave).toBeGreaterThanOrEqual(160);
+    expect(taskLeave).toBeLessThanOrEqual(200);
+  });
+
+  it('导航图标规则全部引用令牌，不写死时长、位移或颜色', () => {
+    expect(tailMotion).toMatch(/\.nav-icon[^{]*\{[^}]*width:\s*var\(--nav-icon-size\)/);
+    expect(tailMotion).toMatch(/animation:\s*nav-briefcase-lid var\(--dur-nav-briefcase\) var\(--ease-nav-icon\)/);
+    expect(tailMotion).toMatch(/rotate\(calc\(var\(--nav-briefcase-angle\) \* -1\)\)/);
+    expect(tailMotion).toMatch(/rotate\(var\(--nav-settings-angle\)\)/);
+    expect(tailMotion).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(tailMotion).not.toMatch(/rgba?\(/);
+    const motionSection = styles.slice(styles.indexOf('0.3.0 侧栏导航图标语义动效'), styles.indexOf('0.3.0 任务完成退场与浮层入场'));
+    expect(motionSection).not.toMatch(/\b\d+(?:\.\d+)?ms\b/);
+    expect(motionSection).not.toMatch(/\b\d+(?:\.\d+)?s\b/);
+    const keyframeBlocks = [...motionSection.matchAll(/@keyframes\s+[\w-]+\s*\{((?:[^{}]*\{[^}]*\})*)/g)].map((match) => match[1] ?? '');
+    expect(keyframeBlocks.length).toBeGreaterThanOrEqual(7);
+    for (const block of keyframeBlocks) {
+      expect(block).not.toMatch(/\b(?:width|height|top|left|margin|padding)\s*:/);
+    }
+    // 固定占位尺寸只来自令牌，动画过程中不改变。
+    expect(motionSection).toMatch(/\.nav-icon\s*\{[^}]*width:\s*var\(--nav-icon-size\);\s*height:\s*var\(--nav-icon-size\)/);
+    // 公文包必须拆成包盖分组，且动画只旋转包盖（围绕铰链），不是整枚图标旋转。
+    expect(motionSection).toMatch(/\.nav-briefcase-lid\s*\{[^}]*transform-origin:\s*var\(--nav-briefcase-origin-x\) var\(--nav-briefcase-origin-y\)/);
+    expect(motionSection).not.toMatch(/\.nav-icon\s*\{[^}]*animation/);
+    // 七类图标都必须有各自的动画脚本和时长令牌，防止只做案件公文包、其余退化成静态图标。
+    for (const animationName of [
+      'nav-grid-settle', 'nav-briefcase-lid', 'nav-users-primary', 'nav-users-secondary',
+      'nav-file-paper', 'nav-file-fold', 'nav-folder-back', 'nav-folder-front',
+      'nav-calendar-days', 'nav-settings-gear'
+    ]) {
+      expect(motionSection, `缺少图标动画脚本 ${animationName}`).toMatch(new RegExp(`animation:\\s*${animationName}\\b`));
+      expect(motionSection, `缺少 @keyframes ${animationName}`).toMatch(new RegExp(`@keyframes\\s+${animationName}\\s*\\{`));
+    }
+    for (const durationToken of [
+      '--dur-nav-icon', '--dur-nav-briefcase', '--dur-nav-users', '--dur-nav-file',
+      '--dur-nav-folder', '--dur-nav-calendar', '--dur-nav-settings'
+    ]) {
+      expect(root, `缺少侧栏动效时长令牌 ${durationToken}`).toContain(`${durationToken}:`);
+      expect(motionSection, `侧栏动效未引用 ${durationToken}`).toContain(`var(${durationToken})`);
+    }
+    // 日期标记动效的旋转角度也必须来自令牌。
+    expect(motionSection).toMatch(/rotate\(var\(--nav-calendar-angle\)\)/);
+  });
+
+  it('任务退场与浮层入场只使用 transform/opacity 并接回令牌', () => {
+    expect(styles).toMatch(/\.work-row\.is-leaving\s*\{[^}]*animation:\s*task-leave var\(--dur-task-leave\)/);
+    expect(styles).toMatch(/@keyframes task-leave\s*\{\s*from\s*\{[^}]*opacity:[^}]*transform:[^}]*\}\s*to\s*\{[^}]*opacity:[^}]*transform:/);
+    expect(styles).toMatch(/\.quick-options[^{]*\{[^}]*animation:\s*drawer-in var\(--dur-overlay-in\)/);
+    expect(styles).toMatch(/@keyframes overlay-panel-in[^}]*translateY\(var\(--overlay-enter-offset\)\)/);
+    expect(styles).not.toMatch(/@keyframes\s+(?:task-leave|overlay-fade-in|overlay-panel-in)[^{]*\{[^}]*(?:width|height|top|left|filter|backdrop-filter)\s*:/);
+    // 页签选中态使用短促令牌，而不是触发布局重排的动画。
+    expect(styles).toMatch(/\.detail-tab\s*\{[^}]*border-color var\(--dur-tab-indicator\)/);
+  });
+
+  it('reduced-motion 与 html.reduced-motion 均关闭导航、任务与浮层装饰动画', () => {
+    const mediaIndex = styles.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+    const tail = styles.slice(mediaIndex);
+    expect(tail).toContain('.custom-date-popover');
+    expect(tail).toMatch(/\.nav-icon\[data-motion="running"\][^{]*\{[^}]*animation:\s*none !important/);
+    expect(tail).toMatch(/\.work-row\.is-leaving\s*\{[^}]*animation:\s*none !important/);
+    expect(tail).toMatch(/html\.reduced-motion \.nav-icon\[data-motion="running"\]/);
+    expect(tail).toMatch(/html\.reduced-motion \.work-row\.is-leaving/);
+    expect(tail).toMatch(/html\.reduced-motion \.summary-dialog/);
+    // 按钮按压态不写死 0.985 / 0.94，统一走令牌。
+    const pressRules = [...styles.matchAll(/[^{}]*:active[^{]*\{([^}]*)\}/g)].map((match) => match[1] ?? '');
+    expect(pressRules.some((rule) => rule.includes('var(--press-scale)'))).toBe(true);
+    expect(pressRules.some((rule) => rule.includes('var(--press-scale-icon)'))).toBe(true);
+  });
+});
+
+/* ===== 第 1 批微交互：动效基础体检（E）与新增类契约 ===== */
+describe('第 1 批微交互 CSS 契约', () => {
+  const root = declarationsFor(':root');
+  const microSection = styles.slice(styles.indexOf('第 1 批微交互：AI 长流程接管'));
+
+  it('新增时长/位移/尺寸令牌存在且被样式引用，微交互段不写死时长、颜色', () => {
+    for (const tokenName of [
+      '--dur-search-fade:', '--search-enter-offset:', '--dur-bulk-in:', '--bulk-enter-offset:',
+      '--bulk-action-min-width:', '--bulk-count-min-width:', '--bulk-busy-min-width:',
+      '--assistant-status-dot-size:', '--assistant-jump-bottom:', '--assistant-notice-top:'
+    ]) {
+      expect(root, `缺少令牌 ${tokenName}`).toContain(tokenName);
+    }
+    expect(styles).toContain('var(--dur-search-fade)');
+    expect(styles).toContain('var(--search-enter-offset)');
+    expect(styles).toContain('var(--dur-bulk-in)');
+    expect(styles).toContain('var(--bulk-enter-offset)');
+    expect(styles).toContain('var(--bulk-action-min-width)');
+    expect(microSection).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(microSection).not.toMatch(/rgba?\(/);
+    expect(microSection).not.toMatch(/\b\d+(?:\.\d+)?ms\b/);
+    expect(microSection).not.toMatch(/\b\d+(?:\.\d+)?s\b/);
+  });
+
+  it('搜索结果淡入与批量栏入场只动画 transform/opacity', () => {
+    const keyframeBlocks = [...microSection.matchAll(/@keyframes\s+[\w-]+\s*\{((?:[^{}]*\{[^}]*\})*)/g)].map((match) => match[1] ?? '');
+    expect(keyframeBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const block of keyframeBlocks) {
+      expect(block).not.toMatch(/\b(?:width|height|top|left|margin|padding|filter|backdrop-filter)\s*:/);
+      expect(block).toMatch(/opacity:/);
+      expect(block).toMatch(/transform:/);
+    }
+    expect(microSection).toMatch(/\.search-results-enter\s*\{[^}]*animation:\s*search-results-in var\(--dur-search-fade\) var\(--ease-out\)/);
+    expect(microSection).toMatch(/\.bulk-bar\s*\{[^}]*animation:\s*bulk-bar-in var\(--dur-bulk-in\) var\(--ease-out\)/);
+    expect(microSection).toMatch(/\.bulk-bar strong\s*\{[^}]*min-width:\s*var\(--bulk-count-min-width\)[^}]*font-variant-numeric:\s*tabular-nums/);
+    expect(microSection).toMatch(/\.bulk-bar \.secondary-button,\s*\.bulk-bar \.danger-button\s*\{[^}]*min-width:\s*var\(--bulk-action-min-width\)/);
+  });
+
+  it('reduced-motion 与 html.reduced-motion 双路径均覆盖：迭代次数、滚动、骨架/保存点/旋转器、日期格 hover 与撤销条', () => {
+    expect(styles).toMatch(/html\.reduced-motion \*,\s*html\.reduced-motion \*::before,\s*html\.reduced-motion \*::after\s*\{[^}]*animation-iteration-count:\s*1\s*!important[^}]*scroll-behavior:\s*auto\s*!important/);
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?animation-iteration-count:\s*1\s*!important[\s\S]*?scroll-behavior:\s*auto\s*!important/);
+    // 撤销条：原倒计时动画保留语义时限，减少动效下两条路径都静态隐藏进度视觉。
+    const undoDispatch = styles.match(/\.undo-toast-progress\s*\{\s*display:\s*none\s*!important;\s*\}/g) ?? [];
+    expect(undoDispatch.length).toBeGreaterThanOrEqual(2);
+    expect(styles).toMatch(/html\.reduced-motion \.undo-toast-progress\s*\{\s*display:\s*none\s*!important/);
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.undo-toast-progress\s*\{\s*display:\s*none\s*!important/);
+    // 骨架 sweep、保存中 dot-pulse、spinner。
+    expect(styles).toMatch(/html\.reduced-motion \.skeleton-line,\s*html\.reduced-motion \.local-status\[data-tone="busy"\] \.dot\s*\{\s*animation:\s*none\s*!important/);
+    expect(styles).toMatch(/html\.reduced-motion \.spinner\s*\{[^}]*animation:\s*none\s*!important/);
+    // 日期格 hover 缩放/高光在 html.reduced-motion 下与 @media 最终状态一致。
+    expect(styles).toMatch(/html\.reduced-motion \.custom-date-day:hover[^{]*\{[^}]*transform:\s*none\s*!important/);
+    expect(styles).toMatch(/html\.reduced-motion \.custom-date-day::after[^{]*\{[^}]*opacity:\s*0\s*!important/);
+    expect(styles).toMatch(/html\.reduced-motion \.custom-date-popover[^{]*\{[^}]*animation:\s*none\s*!important/);
+  });
+
+  it('搜索淡入与批量栏入场在两条 reduced-motion 路径下关闭动画且直接可见', () => {
+    const mediaIndex = styles.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+    const tail = styles.slice(mediaIndex);
+    expect(tail).toMatch(/\.bulk-bar,\s*\.search-results-enter\s*\{\s*animation:\s*none\s*!important;\s*transform:\s*none\s*!important;\s*\}/);
+    expect(tail).toMatch(/html\.reduced-motion \.bulk-bar,\s*html\.reduced-motion \.search-results-enter\s*\{[^}]*animation:\s*none\s*!important[^}]*opacity:\s*1\s*!important/);
+  });
+
+  it('第 2 批 D：雾面玻璃只作用于 5 类瞬态菜单，仅支持 backdrop-filter 时启用且降级路径齐全', () => {
+    const batch2 = styles.slice(styles.indexOf('第 2 批：F 引用核对卡 / D 克制版雾面玻璃'));
+    const glassMenuSelectors = '.custom-select-popover, .custom-date-popover, .quick-options, .recently-closed-menu, .detail-more-menu';
+    expect(batch2).toContain('@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))');
+    expect(batch2).toMatch(new RegExp(glassMenuSelectors.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{[^}]*background:\\s*var\\(--menu-glass-bg\\)[^}]*backdrop-filter:\\s*blur\\(var\\(--menu-glass-blur\\)\\) saturate\\(var\\(--menu-glass-saturate\\)\\)'));
+    expect(batch2).toMatch(/@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/);
+    expect(batch2).toMatch(/@media \(prefers-reduced-transparency: reduce\)/);
+    expect(batch2).toMatch(/@media \(prefers-contrast: more\)/);
+    expect(batch2).toMatch(/@media \(forced-colors: active\)/);
+    expect(batch2).toMatch(/@media \(prefers-reduced-transparency: reduce\)\s*\{[\s\S]*?background:\s*var\(--menu-glass-solid-bg\)[\s\S]*?backdrop-filter:\s*none/);
+    expect(batch2).toMatch(/@media \(prefers-contrast: more\)\s*\{[\s\S]*?background:\s*var\(--menu-glass-solid-bg\)[\s\S]*?backdrop-filter:\s*none/);
+    expect(batch2).toMatch(/@media \(forced-colors: active\)\s*\{[\s\S]*?background:\s*Canvas[\s\S]*?border:\s*1px solid CanvasText[\s\S]*?backdrop-filter:\s*none/);
+    // 全表仅在 glass 增强块中有 1 处 backdrop-filter: blur，其他表面（含引用卡/抽屉/弹窗/toast）不得使用。
+    expect((styles.match(/(?:^|[;{\s])backdrop-filter:\s*blur/g) ?? []).length).toBe(1);
+    expect(batch2).toMatch(/\.citation-card\s*\{[^}]*position:\s*fixed/);
+    expect(declarationsFor('.citation-card')).not.toContain('backdrop-filter');
+    expect(declarationsFor('.assistant-drawer')).not.toContain('backdrop-filter');
+    expect(declarationsFor('.summary-dialog')).not.toContain('backdrop-filter');
+    expect(declarationsFor('.undo-toast')).not.toContain('backdrop-filter');
+    // 令牌接线与深浅主题调校，styles 新段不写零散色值/时长。
+    const root = declarationsFor(':root');
+    const dark = declarationsFor('[data-theme="dark"]');
+    for (const name of ['--menu-glass-solid-bg:', '--menu-glass-bg:', '--menu-glass-border:', '--menu-glass-highlight:', '--menu-glass-blur:', '--menu-glass-saturate:', '--menu-glass-shadow:']) {
+      expect(root, `缺少令牌 ${name}`).toContain(name);
+    }
+    expect(dark).toContain('--menu-glass-bg: var(--raw-d-menu-glass-bg)');
+    expect(dark).toContain('--raw-d-menu-glass-bg: rgba(20, 32, 29, 0.9)');
+    const batch2Css = batch2.slice(0, batch2.indexOf('@supports'));
+    expect(batch2Css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(batch2Css).not.toMatch(/rgba?\(/);
+    expect(batch2Css).not.toMatch(/\b\d+(?:\.\d+)?ms\b/);
+  });
+
+  it('第 2 批 F/G：引用卡为中性只读样式，撤销条不再用假倒计时动画且双路径 reduced-motion 隐藏进度', () => {
+    expect(styles).not.toContain('toast-countdown');
+    const progress = declarationsFor('.undo-toast-progress');
+    expect(progress).toContain('animation: none');
+    expect(progress).toContain('transform-origin: left center');
+    expect(declarationsFor('.undo-toast-remaining')).toContain('font-variant-numeric: tabular-nums');
+    expect(declarationsFor('.undo-toast')).toContain('flex: 0 1 var(--undo-toast-width)');
+    const root = declarationsFor(':root');
+    for (const name of ['--undo-toast-width:', '--citation-card-width:', '--citation-card-max-height:', '--citation-card-margin:', '--citation-card-z:', '--citation-card-bg:', '--citation-card-type-bg:', '--citation-card-title-ink:', '--citation-card-excerpt-ink:']) {
+      expect(root, `缺少令牌 ${name}`).toContain(name);
+    }
+    expect(styles).toMatch(/html\.reduced-motion \.undo-toast-progress\s*\{\s*display:\s*none\s*!important/);
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.undo-toast-progress\s*\{\s*display:\s*none\s*!important/);
+  });
+});
+
+/* ===== 第 2 批 H：AI 抽屉轻入 / 主题图标轻切换 / 无文字图标按钮延迟提示 ===== */
+describe('第 2 批 H 轻动效与图标提示契约', () => {
+  const root = declarationsFor(':root');
+
+  it('H 新令牌全部进入 tokens.css 并被样式引用', () => {
+    for (const name of [
+      '--dur-assistant-in:', '--assistant-enter-offset:', '--dur-theme-icon:', '--theme-icon-from-scale:', '--theme-icon-from-opacity:',
+      '--tooltip-z:', '--tooltip-bg:', '--tooltip-ink:', '--tooltip-border:', '--tooltip-shadow:', '--tooltip-radius:', '--tooltip-padding:',
+      '--tooltip-gap:', '--tooltip-margin:', '--tooltip-max-width:', '--tooltip-font:', '--tooltip-enter-offset:', '--dur-tooltip-in:'
+    ]) {
+      expect(root, `缺少令牌 ${name}`).toContain(name);
+    }
+    for (const ref of [
+      'var(--dur-assistant-in)', 'var(--assistant-enter-offset)', 'var(--dur-theme-icon)', 'var(--theme-icon-from-scale)',
+      'var(--tooltip-z)', 'var(--tooltip-bg)', 'var(--tooltip-ink)', 'var(--tooltip-border)', 'var(--tooltip-enter-offset)', 'var(--dur-tooltip-in)'
+    ]) {
+      expect(styles, `样式未引用 ${ref}`).toContain(ref);
+    }
+  });
+
+  it('AI 抽屉保持轻入；主题默认点击位置水墨扩散，图标轻切换仅由动画设置启用', () => {
+    expect(styles).toMatch(/\.assistant-drawer\s*\{[^}]*animation:\s*assistant-drawer-in var\(--dur-assistant-in\) var\(--ease-out\)/);
+    expect(styles).toMatch(/@keyframes assistant-drawer-in\s*\{\s*from\s*\{[^}]*opacity:\s*0;[^}]*transform:\s*translateX\(var\(--assistant-enter-offset\)\)[^}]*\}\s*to\s*\{[^}]*opacity:\s*1;[^}]*transform:\s*none/);
+    expect(styles).toMatch(/\.theme-toggle-icon\s*\{\s*display:\s*grid;\s*place-items:\s*center;\s*\}/);
+    expect(styles).toMatch(/html\[data-theme-transition="icon"\]\s+\.theme-toggle-icon\s*\{[^}]*animation:\s*theme-icon-in var\(--dur-theme-icon\) var\(--ease-out\)/);
+    expect(styles).toMatch(/@keyframes theme-icon-in\s*\{\s*from\s*\{[^}]*opacity:\s*var\(--theme-icon-from-opacity\);[^}]*transform:\s*scale\(var\(--theme-icon-from-scale\)\)/);
+    for (const block of [...styles.matchAll(/@keyframes\s+(assistant-drawer-in|theme-icon-in|icon-tooltip-in|icon-tooltip-in-top)\s*\{((?:[^{}]*\{[^}]*\})*)/g)].map((match) => match[2] ?? '')) {
+      expect(block).not.toMatch(/\b(?:width|height|top|left|margin|padding|filter|backdrop-filter|clip-path)\s*:/);
+    }
+    // 默认动画：视图过渡从点击圆心扩散到最远角。
+    expect(styles).toMatch(/::view-transition-old\(root\),\s*::view-transition-new\(root\)\s*\{\s*animation:\s*none;\s*mix-blend-mode:\s*normal;\s*\}/);
+    expect(styles).toMatch(/::view-transition-old\(root\)\s*\{\s*z-index:\s*var\(--z-view-old\);\s*\}/);
+    expect(styles).toMatch(/::view-transition-new\(root\)\s*\{[^}]*z-index:\s*var\(--z-view-new\);[^}]*animation:\s*theme-ink-reveal var\(--dur-ink\) var\(--ease-ink\) both/);
+    expect(styles).toMatch(/@keyframes theme-ink-reveal\s*\{\s*from\s*\{\s*clip-path:\s*circle\(0 at var\(--theme-ink-x\) var\(--theme-ink-y\)\);\s*\}\s*to\s*\{\s*clip-path:\s*circle\(var\(--theme-ink-radius\) at var\(--theme-ink-x\) var\(--theme-ink-y\)\);\s*\}\s*\}/);
+    const themeStart = styles.indexOf('顶栏集中式主题切换');
+    const themeEnd = styles.indexOf('自定义选择控件', themeStart);
+    const themeSection = styles.slice(themeStart, themeEnd);
+    expect(themeSection).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(themeSection).not.toMatch(/\b\d+(?:\.\d+)?ms\b/);
+  });
+
+  it('图标提示卡片 fixed 定位、pointer-events:none、全局层级令牌且不使用 backdrop-filter', () => {
+    const anchor = declarationsFor('.icon-tooltip-anchor');
+    expect(anchor).toMatch(/position:\s*relative/);
+    expect(anchor).toMatch(/display:\s*inline-flex/);
+    const card = declarationsFor('.icon-tooltip-card');
+    expect(card).toMatch(/position:\s*fixed/);
+    expect(card).toMatch(/z-index:\s*var\(--tooltip-z\)/);
+    expect(card).toMatch(/pointer-events:\s*none/);
+    expect(card).toMatch(/max-width:\s*var\(--tooltip-max-width\)/);
+    expect(card).toMatch(/animation:\s*icon-tooltip-in var\(--dur-tooltip-in\)/);
+    expect(card).not.toContain('backdrop-filter');
+    expect(declarationsFor('.icon-tooltip-card[data-placement="top"]')).toMatch(/animation-name:\s*icon-tooltip-in-top/);
+    expect(styles).not.toMatch(/\.icon-tooltip[^{]*\{[^}]*backdrop-filter/);
+    expect(styles).not.toMatch(/\.icon-tooltip[^{]*\{[^}]*\b\d+(?:\.\d+)?ms\b/);
+  });
+
+  it('reduced-motion 与 html.reduced-motion 双路径即时显示抽屉、主题图标与提示，并关闭视图过渡', () => {
+    const reducedStart = styles.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+    const tail = styles.slice(reducedStart);
+    expect(tail).toMatch(/\.assistant-drawer,\s*\.theme-toggle-icon,\s*\.icon-tooltip-card\s*\{\s*animation:\s*none\s*!important;\s*transform:\s*none\s*!important;\s*opacity:\s*1\s*!important;\s*\}/);
+    expect(tail).toMatch(/html\.reduced-motion \.assistant-drawer,\s*html\.reduced-motion \.theme-toggle-icon,\s*html\.reduced-motion \.icon-tooltip-card\s*\{\s*animation:\s*none\s*!important;\s*transform:\s*none\s*!important;\s*opacity:\s*1\s*!important;\s*\}/);
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*::view-transition-old\(root\),\s*::view-transition-new\(root\)\s*\{\s*animation:\s*none\s*!important;\s*\}\s*\}/);
+    expect(styles).toMatch(/html\.reduced-motion ::view-transition-old\(root\),\s*html\.reduced-motion ::view-transition-new\(root\)\s*\{\s*animation:\s*none\s*!important;\s*\}/);
   });
 });

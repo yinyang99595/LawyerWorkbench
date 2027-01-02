@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Copy, Download, FolderOpen } from 'lucide-react';
 import type { AsyncFeedback } from './use-async-action';
+import { IconTooltipButton } from './icon-tooltip';
 
 interface Props {
   kind: 'documents' | 'evidenceFiles';
@@ -34,8 +35,8 @@ export function FileActions({ kind, id, name, feedback, onOpen }: Props) {
     }
   };
   return <>
-    <button type="button" className="icon-button" title="打开只读副本" disabled={waiting} onClick={() => void run('open')}><FolderOpen size={16}/></button>
-    <button type="button" className="icon-button" title="复制文件名" disabled={waiting} onClick={() => void run('copy')}><Copy size={16}/></button>
-    <button type="button" className="icon-button" title="导出副本" disabled={waiting} onClick={() => void run('export')}><Download size={16}/></button>
+    <IconTooltipButton className="icon-button" label="打开只读副本" disabled={waiting} onClick={() => void run('open')}><FolderOpen size={16}/></IconTooltipButton>
+    <IconTooltipButton className="icon-button" label="复制文件名" disabled={waiting} onClick={() => void run('copy')}><Copy size={16}/></IconTooltipButton>
+    <IconTooltipButton className="icon-button" label="导出副本" disabled={waiting} onClick={() => void run('export')}><Download size={16}/></IconTooltipButton>
   </>;
 }

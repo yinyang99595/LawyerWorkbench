@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AI_SUMMARY_DISCLAIMER, DEEPSEEK_MODEL_IDS, type AiErrorCategory, type DeepSeekModel } from './ai';
+import { AI_SUMMARY_DISCLAIMER, aiModelIdSchema, type AiErrorCategory, type AiModelOption, type AiProviderId } from './ai';
 import { SEARCH_SOURCE_TYPES, type SearchSourceType, type SearchIndexSummary } from './search';
 
 export const ASSISTANT_DISCLAIMER = AI_SUMMARY_DISCLAIMER;
@@ -20,7 +20,7 @@ export const assistantRequestBaseFields = {
   scope: z.enum(ASSISTANT_SCOPES),
   caseId: z.string().uuid().nullable().optional(),
   query: z.string().trim().min(1, '请输入问题。').max(4000, '问题过长，请控制在 4000 字以内。'),
-  model: z.enum(DEEPSEEK_MODEL_IDS),
+  model: aiModelIdSchema,
   selectedDocumentIds: z.array(z.string().uuid()).max(20, '一次最多指定 20 份文书。').default([]),
   selectedEvidenceIds: z.array(z.string().uuid()).max(20, '一次最多指定 20 项证据。').default([])
 };
@@ -40,7 +40,7 @@ const baseShape = assistantRequestBaseFields as unknown as {
   scope: z.ZodType<AssistantScope>;
   caseId: z.ZodType<string | null | undefined>;
   query: z.ZodType<string>;
-  model: z.ZodType<DeepSeekModel>;
+  model: z.ZodType<string>;
   selectedDocumentIds: z.ZodType<string[]>;
   selectedEvidenceIds: z.ZodType<string[]>;
 };
@@ -89,13 +89,14 @@ export interface AssistantPrepared {
   configured: boolean;
   systemPrompt: string | null;
   userPrompt: string | null;
-  /** 纯本地查询直接生成的答案（含 [S#] 来源编号），不调用 DeepSeek。 */
+  /** 纯本地查询直接生成的答案（含 [S#] 来源编号），不调用 AI 服务。 */
   localAnswer: string | null;
   sources: AssistantSource[];
-  model: DeepSeekModel;
+  model: string;
   disclaimer: typeof ASSISTANT_DISCLAIMER;
 }
 
+/** 兼容旧持久化记录：'deepseek' 仅表示 AI 生成模式，不再代表具体厂商。 */
 export type AssistantMessageMode = 'local' | 'deepseek';
 
 export interface AssistantMessageView {
@@ -119,9 +120,11 @@ export interface AssistantHistory {
 
 export interface AssistantOptions {
   configured: boolean;
+  provider: AiProviderId;
+  providerLabel: string;
   baseUrl: string;
-  defaultModel: DeepSeekModel;
-  models: ReadonlyArray<{ value: DeepSeekModel; label: string }>;
+  defaultModel: string;
+  models: ReadonlyArray<AiModelOption>;
   caseId: string | null;
   caseName: string | null;
   documents: Array<{ id: string; title: string; documentType: string; readable: boolean; reason?: string }>;

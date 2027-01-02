@@ -9,6 +9,7 @@ const defaultConfiguration: AppConfiguration = {
   version: 1,
   language: 'zh-CN',
   theme: 'system',
+  themeTransition: 'ink',
   backupDirectory: null
 };
 

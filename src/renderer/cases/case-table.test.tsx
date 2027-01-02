@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultUiPreferences } from '../../shared/ui-preferences';
@@ -103,4 +103,117 @@ it('runs bulk archive with selection, copy and delete confirmation', async () =>
   expect(await screen.findByRole('dialog')).toBeTruthy();
   await userEvent.click(screen.getByRole('button', { name: '删除案件' }));
   await waitFor(() => expect(casesApi.remove).toHaveBeenCalledWith('c1'));
+});
+
+it('首次加载使用延迟 150ms 的同构骨架且不闪纯文字；错误优先显示错误', async () => {
+  let resolveList: ((value: unknown) => void) | undefined;
+  casesApi.list.mockImplementationOnce(() => new Promise((resolve) => { resolveList = resolve; }));
+  const { container } = render(<CaseTable selectedId={undefined} onSelect={vi.fn()} onCreate={vi.fn()} />);
+  expect(container.querySelector('.case-table-skeleton')).toBeNull();
+  expect(container.querySelector('.table-message')).toBeNull();
+  expect(screen.queryByText('正在加载案件表格...')).toBeNull();
+  expect(container.querySelector('.sr-only[role="status"]')?.textContent).toBe('正在加载案件表格');
+  await waitFor(() => expect(container.querySelector('.case-table-skeleton')).toBeTruthy(), { timeout: 900 });
+  expect(container.querySelector('.case-table-skeleton .skeleton-table')).toBeTruthy();
+  resolveList?.({ items: [first, second], total: 2 });
+  expect(await screen.findByText('供应合同纠纷')).toBeTruthy();
+  expect(container.querySelector('.case-table-skeleton')).toBeNull();
+
+  casesApi.list.mockRejectedValueOnce(new Error('network'));
+  const errorView = render(<CaseTable selectedId={undefined} onSelect={vi.fn()} onCreate={vi.fn()} />);
+  expect(await screen.findByText('案件表格加载失败，请稍后重试。')).toBeTruthy();
+  expect(errorView.container.querySelector('.case-table-skeleton')).toBeNull();
+  expect(errorView.container.querySelector('.table-message')).toBeNull();
+});
+
+it('Shift 连选当前页范围并可取消范围；表头 indeterminate 与批量计数一致；勾选不误触行进入详情', async () => {
+  const third = base({ id: 'c3', caseName: '买卖合同纠纷', caseNumber: '（2026）沪03民初3号', amount: '800.00' });
+  casesApi.list.mockResolvedValue({ items: [first, second, third], total: 3 });
+  const onSelect = vi.fn();
+  render(<CaseTable selectedId={undefined} onSelect={onSelect} onCreate={vi.fn()} />);
+  await screen.findByText('供应合同纠纷');
+  const header = screen.getByLabelText('选择本页全部案件') as HTMLInputElement;
+  const firstBox = screen.getByLabelText('选择案件：供应合同纠纷');
+  const secondBox = screen.getByLabelText('选择案件：劳动争议');
+  const thirdBox = screen.getByLabelText('选择案件：买卖合同纠纷');
+  expect(header.indeterminate).toBe(false);
+
+  fireEvent.click(firstBox);
+  expect(await screen.findByText('已选 1 件')).toBeTruthy();
+  expect(header.indeterminate).toBe(true);
+  expect(header.checked).toBe(false);
+
+  fireEvent.click(thirdBox, { shiftKey: true });
+  expect(await screen.findByText('已选 3 件')).toBeTruthy();
+  expect(header.checked).toBe(true);
+  expect(header.indeterminate).toBe(false);
+
+  // 范围内已全部选中时 Shift 再点可取消整个范围。
+  fireEvent.click(thirdBox, { shiftKey: true });
+  await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull());
+  expect(header.indeterminate).toBe(false);
+  expect(onSelect).not.toHaveBeenCalled();
+
+  fireEvent.click(secondBox);
+  expect(await screen.findByText('已选 1 件')).toBeTruthy();
+  fireEvent.click(firstBox, { shiftKey: true });
+  expect(await screen.findByText('已选 2 件')).toBeTruthy();
+  expect((firstBox as HTMLInputElement).checked).toBe(true);
+  expect((thirdBox as HTMLInputElement).checked).toBe(false);
+  expect(onSelect).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByText('供应合同纠纷'));
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
+});
+
+it('翻页/筛选/排序导致选择清空时重置范围锚点；取消选择也重置锚点', async () => {
+  const third = base({ id: 'c3', caseName: '买卖合同纠纷', caseNumber: '（2026）沪03民初3号', amount: '800.00' });
+  casesApi.list.mockResolvedValue({ items: [first, second, third], total: 3 });
+  render(<CaseTable selectedId={undefined} onSelect={vi.fn()} onCreate={vi.fn()} />);
+  await screen.findByText('供应合同纠纷');
+  fireEvent.click(screen.getByLabelText('选择案件：供应合同纠纷'));
+  fireEvent.click(screen.getByLabelText('选择案件：买卖合同纠纷'), { shiftKey: true });
+  expect(await screen.findByText('已选 3 件')).toBeTruthy();
+
+  // 取消选择后锚点清空：再次普通勾选第三行只选中该行。
+  fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+  await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull());
+  fireEvent.click(screen.getByLabelText('选择案件：买卖合同纠纷'));
+  expect(await screen.findByText('已选 1 件')).toBeTruthy();
+
+  // 新请求刷新清空选择并重置锚点。
+  fireEvent.click(screen.getByLabelText('选择案件：供应合同纠纷'));
+  expect(await screen.findByText('已选 2 件')).toBeTruthy();
+  await userEvent.type(screen.getByLabelText('搜索案件表格'), '合同{Enter}');
+  await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull());
+  await screen.findByText('供应合同纠纷');
+  fireEvent.click(screen.getByLabelText('选择案件：买卖合同纠纷'));
+  expect(await screen.findByText('已选 1 件')).toBeTruthy();
+
+  // 本地排序重置锚点：已有选择保持，但随后 Shift 点击按单行处理，不扩展旧范围。
+  fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+  await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull());
+  fireEvent.click(screen.getByLabelText('选择案件：供应合同纠纷'));
+  expect(await screen.findByText('已选 1 件')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button', { name: '涉案金额' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '涉案金额' }).closest('th')?.getAttribute('aria-sort')).toBe('ascending'));
+  fireEvent.click(screen.getByLabelText('选择案件：劳动争议'), { shiftKey: true });
+  expect(await screen.findByText('已选 2 件')).toBeTruthy();
+});
+
+it('批量操作忙碌时工具栏 aria-busy、显示“处理中…”并保持按钮禁用', async () => {
+  let resolveArchive: (() => void) | undefined;
+  casesApi.archive.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveArchive = resolve; }));
+  render(<CaseTable selectedId={undefined} onSelect={vi.fn()} onCreate={vi.fn()} />);
+  await screen.findByText('供应合同纠纷');
+  fireEvent.click(screen.getByLabelText('选择案件：供应合同纠纷'));
+  const toolbar = await screen.findByRole('toolbar', { name: '批量操作' });
+  const archiveButton = screen.getByRole('button', { name: '归档' }) as HTMLButtonElement;
+  fireEvent.click(archiveButton);
+  await waitFor(() => expect(toolbar.getAttribute('aria-busy')).toBe('true'));
+  expect(screen.getByText('处理中…')).toBeTruthy();
+  expect(archiveButton.disabled).toBe(true);
+  expect((screen.getByRole('button', { name: '删除' }) as HTMLButtonElement).disabled).toBe(true);
+  resolveArchive?.();
+  await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull());
 });

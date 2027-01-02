@@ -9,6 +9,7 @@ import { shortCaseName } from '../tasks/task-drafts';
 import { useFocusRestoreOnClose } from './use-focus-restore';
 import { useModalFocusTrap } from './use-modal-focus-trap';
 import { findHighlightExcerptRange } from './focus-read-highlight';
+import { IconTooltipButton } from './icon-tooltip';
 
 interface FocusReadDialogProps {
   document: DocumentRecord;
@@ -174,7 +175,7 @@ export function FocusReadDialog({
         <div className="focus-read-actions">
           {onReturnToAnswer && <button type="button" className="secondary-button focus-read-return" onClick={handleReturn}>返回刚才的回答</button>}
           <button type="button" className="secondary-button" disabled={state.kind !== 'ready'} onClick={openQuickRecord}><NotebookPen size={15} aria-hidden="true" /> 快捷记录</button>
-          <button type="button" className="icon-button" title="关闭专注阅读" aria-label="关闭专注阅读" onClick={close}><X size={18} /></button>
+          <IconTooltipButton className="icon-button" label="关闭专注阅读" onClick={close}><X size={18} /></IconTooltipButton>
         </div>
       </header>
       {state.kind === 'loading' && <p className="table-message">正在读取文书内容...</p>}

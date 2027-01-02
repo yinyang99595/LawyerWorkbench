@@ -21,13 +21,13 @@ import { taskDraftGetSchema, taskDraftRemoveSchema, taskDraftSaveSchema } from '
 import { aiCancelSummarySchema, aiConfigSaveSchema, aiConnectionTestSchema, summaryGenerateSchema, summarySelectionSchema } from '../../shared/ai';
 import type { TaskCalendarService } from '../tasks/task-calendar-service';
 import type { TaskDraftService } from '../tasks/task-draft-service';
-import type { DeepSeekConfigService } from '../ai/deepseek-config-service';
+import type { AiConfigService } from '../ai/ai-config-service';
 import type { CaseSummaryService } from '../ai/case-summary-service';
 import type { AssistantOrchestrator } from '../assistant/assistant-orchestrator';
 
 const noPayload = z.undefined();
 
-export function registerIpcHandlers(services: { getStartupState: () => StartupState; cases: CaseService; clients: ClientService; documents: DocumentService; evidence: EvidenceIssueService; evidenceFiles: EvidenceFileService; settings: { activity: ActivityStore; get(): Promise<AppConfiguration>; update(input: z.infer<typeof settingsUpdateSchema>): Promise<AppConfiguration>; createBackup(): Promise<BackupSummary>; restoreBackup(): Promise<boolean>; }; tasks: TaskCalendarService; taskDrafts: TaskDraftService; aiConfig: DeepSeekConfigService; ai: CaseSummaryService; assistant: AssistantOrchestrator; uiPrefs: UiPreferencesStore }): void {
+export function registerIpcHandlers(services: { getStartupState: () => StartupState; cases: CaseService; clients: ClientService; documents: DocumentService; evidence: EvidenceIssueService; evidenceFiles: EvidenceFileService; settings: { activity: ActivityStore; get(): Promise<AppConfiguration>; update(input: z.infer<typeof settingsUpdateSchema>): Promise<AppConfiguration>; createBackup(): Promise<BackupSummary>; restoreBackup(): Promise<boolean>; }; tasks: TaskCalendarService; taskDrafts: TaskDraftService; aiConfig: AiConfigService; ai: CaseSummaryService; assistant: AssistantOrchestrator; uiPrefs: UiPreferencesStore }): void {
   ipcMain.handle('system:get-startup-state', (event, payload: unknown) => {
     assertAllowedSender(event.senderFrame?.url);
     noPayload.parse(payload);

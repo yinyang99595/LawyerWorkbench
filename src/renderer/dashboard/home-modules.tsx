@@ -35,20 +35,33 @@ export interface HomeHandlers {
   onBrowseClients(): void;
   onOpenClient(id: string): void;
   openCaseTarget(caseId: string, tab: CaseDetailTab, targetId?: string): void;
-  completeTask(deadline: CaseDashboard['deadlines'][number]): void;
+  completeTask(deadline: CaseDashboard['deadlines'][number], origin?: HTMLElement): void;
+  /** 成功完成后正在做短暂退场动画的任务 ID。 */
+  leavingTaskIds?: ReadonlySet<string>;
+  finishTaskLeave?(taskId: string): void;
   /** 跳转到任务与日历,用于期限类 KPI 磁贴。 */
   onOpenTasks?(): void;
 }
 
-type ModuleProps = { data: HomeData; handlers: HomeHandlers; busyTask?: string };
+type ModuleProps = { data: HomeData; handlers: HomeHandlers; busyTaskIds?: ReadonlySet<string> };
 
 const formatDateTime = (value: string): string => value.replace('T', ' ').slice(0, 16);
 
-function TaskRow({ task, today, handlers, busyTask }: { task: CaseDashboard['deadlines'][number]; today: string; handlers: HomeHandlers; busyTask?: string }): ReactElement {
+function TaskRow({ task, today, handlers, busyTaskIds }: { task: CaseDashboard['deadlines'][number]; today: string; handlers: HomeHandlers; busyTaskIds?: ReadonlySet<string> }): ReactElement {
   const late = task.dueDate < today;
-  return <div className="work-row">
-    <input type="checkbox" checked={false} disabled={Boolean(busyTask)} aria-label={'完成' + task.title} onChange={() => handlers.completeTask(task)} />
-    <button className="dashboard-case-row" onClick={() => { if (task.caseId) handlers.openCaseTarget(task.caseId, 'tasks', task.id); else handlers.openSchedule(task.id); }}>
+  const leaving = Boolean(handlers.leavingTaskIds?.has(task.id));
+  const busy = Boolean(busyTaskIds?.has(task.id));
+  const removing = leaving || busy;
+  return <div
+    className={leaving ? 'work-row is-leaving' : 'work-row'}
+    data-task-id={task.id}
+    data-leaving={leaving ? 'true' : undefined}
+    onAnimationEnd={(event) => {
+      if (leaving && event.target === event.currentTarget) handlers.finishTaskLeave?.(task.id);
+    }}
+  >
+    <input type="checkbox" data-task-checkbox="true" checked={false} disabled={busy || leaving} aria-label={'完成' + task.title} onChange={(event) => handlers.completeTask(task, event.currentTarget)} />
+    <button className="dashboard-case-row" disabled={removing} onClick={() => { if (task.caseId) handlers.openCaseTarget(task.caseId, 'tasks', task.id); else handlers.openSchedule(task.id); }}>
       <span><strong>{task.title}</strong><small>{task.caseName ?? '未关联案件'}</small></span>
       <time className={late ? 'late' : 'soon'}>{task.dueDate}</time>
     </button>
@@ -95,21 +108,21 @@ export function HomeKpiTiles({ data, handlers }: ModuleProps): ReactElement {
   </div>;
 }
 
-export function TimelineModule({ data, handlers, busyTask }: ModuleProps): ReactElement {
+export function TimelineModule({ data, handlers, busyTaskIds }: ModuleProps): ReactElement {
   const dashboard = data.dashboard;
   if (!dashboard) return <p className="table-message">正在加载今日安排...</p>;
   const todayTasks = dashboard.deadlines.filter(task => task.dueDate === dashboard.today);
   const appointments = dashboard.appointments ?? [];
   return <>
     {!todayTasks.length && !appointments.length && <p className="subtle-empty">今天暂无日程或截止事项。</p>}
-    {todayTasks.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTask={busyTask} />)}
+    {todayTasks.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTaskIds={busyTaskIds} />)}
     {appointments.map(event => <button className="dashboard-case-row" key={event.id} onClick={() => handlers.openSchedule(event.id, event.startAt)}>
       <span>{event.title}<small>{event.caseName ?? '未关联案件'}</small></span>{new Date(event.startAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
     </button>)}
   </>;
 }
 
-export function DeadlinesModule({ data, handlers, busyTask }: ModuleProps): ReactElement {
+export function DeadlinesModule({ data, handlers, busyTaskIds }: ModuleProps): ReactElement {
   const dashboard = data.dashboard;
   if (!dashboard) return <p className="table-message">正在加载到期事项...</p>;
   const overdue = dashboard.deadlines.filter(task => task.dueDate < dashboard.today);
@@ -122,8 +135,8 @@ export function DeadlinesModule({ data, handlers, busyTask }: ModuleProps): Reac
       <span className="soon">临近截止 · 7 天 <strong>{soon.length}</strong></span>
       <span>近期庭审 · 30 天 <strong>{dashboard.upcomingHearings.length}</strong></span>
     </div>
-    {overdue.length > 0 && <><h3 className="late">已逾期</h3>{overdue.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTask={busyTask} />)}</>}
-    {soon.length > 0 && <><h3 className="soon">临近截止</h3>{soon.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTask={busyTask} />)}</>}
+    {overdue.length > 0 && <><h3 className="late">已逾期</h3>{overdue.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTaskIds={busyTaskIds} />)}</>}
+    {soon.length > 0 && <><h3 className="soon">临近截止</h3>{soon.map(task => <TaskRow key={task.id} task={task} today={dashboard.today} handlers={handlers} busyTaskIds={busyTaskIds} />)}</>}
     {!overdue.length && !soon.length && todayCount === 0 && <p className="subtle-empty">近七天暂无到期事项。</p>}
   </>;
 }

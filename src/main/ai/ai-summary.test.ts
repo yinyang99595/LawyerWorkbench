@@ -269,15 +269,17 @@ describe('DeepSeek 案件摘要闭环（本地测试服务）', () => {
     const key = 'sk-secret-config-key-987654321';
     try {
       const initial = await config.getPublicConfig();
-      expect(initial).toMatchObject({ configured: false, baseUrl: 'https://api.deepseek.com', defaultBaseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', docsVerifiedOn: '2026-12-27' });
+      expect(initial).toMatchObject({ configured: false, baseUrl: 'https://api.deepseek.com', defaultBaseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', docsVerifiedOn: '2026-12-31' });
       expect(initial.models.map((item) => item.value)).toEqual(['deepseek-flash', 'deepseek-v4-pro']);
       expect(JSON.stringify(initial)).not.toContain(key);
 
       const saved = await config.save({ baseUrl: server.baseUrl, model: 'deepseek-flash', apiKey: key });
       expect(saved.configured).toBe(true);
       expect(JSON.stringify(saved)).not.toContain(key);
-      const credentialFile = await readFile(join(root, 'ai-credential.json'), 'utf8');
+      const credentialFile = await readFile(join(root, 'ai-credentials.json'), 'utf8');
+      const providerFile = await readFile(join(root, 'ai-providers.json'), 'utf8');
       expect(credentialFile).not.toContain(key);
+      expect(providerFile).not.toContain(key);
       expect(credentialFile).toContain('ENC:');
       expect(await config.readApiKey()).toBe(key);
       // 留空 Key 再次保存不覆盖已有密钥。
@@ -286,10 +288,10 @@ describe('DeepSeek 案件摘要闭环（本地测试服务）', () => {
       expect((await config.getPublicConfig()).model).toBe('deepseek-v4-pro');
 
       const connected = await config.testConnection({ baseUrl: server.baseUrl, model: 'deepseek-flash' });
-      expect(connected).toEqual({ ok: true, message: '连接成功，DeepSeek 可正常响应。' });
+      expect(connected).toMatchObject({ ok: true, provider: 'deepseek', message: '连接成功，DeepSeek 可正常响应。' });
       expect(server.requests).toHaveLength(1);
       expect(server.requests[0].body.messages).toEqual([{ role: 'user', content: CONNECTION_TEST_PROMPT }]);
-      expect(server.requests[0].body.max_tokens).toBe(8);
+      expect(server.requests[0].body.max_tokens).toBe(32);
       expect(server.requests[0].rawBody).not.toContain('案件'); expect(server.requests[0].rawBody).not.toContain(caseInput.notes);
       expect(server.requests[0].authorization).toBe(`Bearer ${key}`);
 
@@ -313,4 +315,113 @@ describe('DeepSeek 案件摘要闭环（本地测试服务）', () => {
       await leftover.save({ baseUrl: server.baseUrl, model: 'deepseek-flash', apiKey: '' }).catch(() => undefined);
     }
   });
+  it('当前生效厂商切换为通义千问后，摘要生成走统一适配器且不发送 response_format / thinking', async () => {
+    const server = await startServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(chatResponse(summaryJson));
+    });
+    const fixture = await createSummaryFixture(server.baseUrl);
+    try {
+      const qwenKey = 'sk-qwen-summary-key-333';
+      const saved = await fixture.config.save({ provider: 'qwen', baseUrl: server.baseUrl, model: 'qwen3.8-flash', apiKey: qwenKey });
+      expect(saved).toMatchObject({ activeProvider: 'qwen', activeProviderLabel: '通义千问' });
+      const options = await fixture.service.getOptions({ caseId: fixture.caseRecord.id });
+      expect(options).toMatchObject({ configured: true, provider: 'qwen', providerLabel: '自定义 通义千问 API 地址', defaultModel: 'qwen3.8-flash' });
+      expect(options.models.map((item) => item.value)).toEqual(['qwen3.8-flash', 'qwen4-max']);
+
+      // 不属于当前生效厂商的模型不能用于发送预览/生成。
+      await expect(fixture.service.prepareSummary({ caseId: fixture.caseRecord.id, model: 'deepseek-flash', fields: ['caseName'], documentIds: [], evidenceIds: [] }))
+        .rejects.toThrow();
+
+      const selection = { caseId: fixture.caseRecord.id, model: 'qwen3.8-flash', fields: ['caseName', 'description'], documentIds: [fixture.docA], evidenceIds: [] };
+      const prepared = await fixture.service.prepareSummary(selection);
+      const preview = prepared.preview;
+      expect(preview).not.toBeNull();
+      if (!preview) throw new Error('missing-preview');
+      expect(preview.provider).toBe('qwen');
+      expect(preview.providerLabel).toBe('自定义 通义千问 API 地址');
+      expect(preview.endpoint).toBe(`${server.baseUrl}/chat/completions`);
+      expect(server.requests).toHaveLength(0);
+      const generated = await fixture.service.generateSummary({ ...selection, contentHash: preview.contentHash, requestId: '77777777-7777-4777-8777-777777777771' });
+      expect(generated.ok).toBe(true);
+      expect(generated.result?.model).toBe('qwen3.8-flash');
+      expect(server.requests).toHaveLength(1);
+      const sent = server.requests[0];
+      expect(sent.authorization).toBe(`Bearer ${qwenKey}`);
+      expect(sent.body.model).toBe('qwen3.8-flash');
+      expect(sent.body).not.toHaveProperty('thinking');
+      expect(sent.body).not.toHaveProperty('response_format');
+      const log = await readFile(fixture.logPath, 'utf8');
+      expect(log).not.toContain(qwenKey);
+    } finally { await fixture.db.close(); }
+  });
+
+  it('当前生效厂商切换为 Google Gemini 或 Anthropic Claude 后，摘要预览与生成本别走各自原生协议', async () => {
+    const server = await startServer((request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      if (request.url.includes(':generateContent')) {
+        response.end(JSON.stringify({
+          candidates: [{ content: { role: 'model', parts: [{ text: '内部思考', thought: true }, { text: summaryJson }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50, totalTokenCount: 150 }
+        }));
+        return;
+      }
+      response.end(JSON.stringify({
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: '内部思考' }, { type: 'text', text: summaryJson }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 100, output_tokens: 50 }
+      }));
+    });
+    const fixture = await createSummaryFixture(server.baseUrl);
+    try {
+      const geminiKey = 'sk-gemini-summary-key-444';
+      await fixture.config.save({ provider: 'gemini', baseUrl: server.baseUrl, model: 'gemini-3.8-flash', apiKey: geminiKey });
+      const geminiOptions = await fixture.service.getOptions({ caseId: fixture.caseRecord.id });
+      expect(geminiOptions).toMatchObject({ configured: true, provider: 'gemini', providerLabel: '自定义 Google Gemini API 地址', defaultModel: 'gemini-3.8-flash' });
+      expect(geminiOptions.models.map((item) => item.value)).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']);
+      const geminiSelection = { caseId: fixture.caseRecord.id, model: 'gemini-3.8-flash', fields: ['caseName', 'description'], documentIds: [fixture.docA, fixture.docB], evidenceIds: [] };
+      const geminiPrepared = await fixture.service.prepareSummary(geminiSelection);
+      expect(geminiPrepared.preview?.endpoint).toBe(`${server.baseUrl}/models/gemini-3.8-flash:generateContent`);
+      const geminiGenerated = await fixture.service.generateSummary({ ...geminiSelection, contentHash: geminiPrepared.preview!.contentHash, requestId: '88888888-8888-4888-8888-888888888881' });
+      expect(geminiGenerated.ok).toBe(true);
+      expect(geminiGenerated.result?.model).toBe('gemini-3.8-flash');
+      expect(geminiGenerated.result?.knownFacts.map((fact) => fact.text)).toEqual(['材料甲记载 2026 年 5 月 8 日交付。', '材料乙记载 2026 年 5 月 10 日签收。']);
+      const geminiSent = server.requests[0];
+      expect(geminiSent.url).toBe('/models/gemini-3.8-flash:generateContent');
+      expect(geminiSent.authorization).toBe('');
+      expect(geminiSent.body).not.toHaveProperty('thinking');
+      expect(geminiSent.body).not.toHaveProperty('messages');
+      const geminiSystem = (geminiSent.body.systemInstruction as { parts: Array<{ text: string }> }).parts[0].text;
+      expect(geminiSystem).toContain('案件摘要助手');
+      expect((geminiSent.body.generationConfig as Record<string, unknown>)).toMatchObject({ responseMimeType: 'application/json' });
+      expect(geminiSent.rawBody).not.toContain(caseInput.notes);
+      expect(geminiSent.rawBody).not.toContain('内部备注-绝不发送');
+
+      const claudeKey = 'sk-claude-summary-key-555';
+      await fixture.config.save({ provider: 'anthropic', baseUrl: server.baseUrl, model: 'claude-sonnet-5-6', apiKey: claudeKey });
+      const claudeOptions = await fixture.service.getOptions({ caseId: fixture.caseRecord.id });
+      expect(claudeOptions).toMatchObject({ configured: true, provider: 'anthropic', providerLabel: '自定义 Anthropic Claude API 地址', defaultModel: 'claude-sonnet-5-6' });
+      expect(claudeOptions.models.map((item) => item.value)).toEqual(['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5']);
+      const claudeSelection = { caseId: fixture.caseRecord.id, model: 'claude-sonnet-5-6', fields: ['caseName', 'description'], documentIds: [fixture.docB], evidenceIds: [] };
+      const claudePrepared = await fixture.service.prepareSummary(claudeSelection);
+      expect(claudePrepared.preview?.endpoint).toBe(`${server.baseUrl}/v1/messages`);
+      const claudeGenerated = await fixture.service.generateSummary({ ...claudeSelection, contentHash: claudePrepared.preview!.contentHash, requestId: '99999999-9999-4999-8999-999999999991' });
+      expect(claudeGenerated.ok).toBe(true);
+      expect(claudeGenerated.result?.model).toBe('claude-sonnet-5-6');
+      const claudeSent = server.requests[1];
+      expect(claudeSent.url).toBe('/v1/messages');
+      expect(claudeSent.authorization).toBe('');
+      expect(claudeSent.body).toMatchObject({ model: 'claude-sonnet-5-6', max_tokens: 4096, stream: false, output_config: { effort: 'low' } });
+      expect(typeof claudeSent.body.system).toBe('string');
+      expect((claudeSent.body.messages as Array<{ role: string }>)[0].role).toBe('user');
+      expect(claudeSent.body).not.toHaveProperty('response_format');
+      expect(claudeSent.rawBody).not.toContain(caseInput.notes);
+
+      const log = await readFile(fixture.logPath, 'utf8');
+      expect(log).not.toContain(geminiKey);
+      expect(log).not.toContain(claudeKey);
+    } finally { await fixture.db.close(); }
+  });
+
 });

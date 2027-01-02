@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultUiPreferences, type UiPreferences } from '../../shared/ui-preferences';
@@ -99,4 +99,51 @@ it('persists rail width changes from the resizer via keyboard', async () => {
   await userEvent.keyboard('{ArrowRight}');
   // 默认 rail 宽度已由 320 收紧为 264,键盘右移一次后为 280。
   await waitFor(() => expect(uiPrefs.update).toHaveBeenCalledWith({ workspace: { railWidth: 280 } }));
+});
+
+it('最近关闭菜单：局部 Esc 关闭返还焦点且不重开，方向键/Home/End 与 roving tabindex 生效，外部点击和失焦关闭', async () => {
+  stored = { ...stored, caseTabs: { pinned: [], open: [record.id], recentlyClosed: [second.id, record.id] } };
+  render(<CaseWorkspace {...base} selected={record} />);
+  await screen.findByText('测试案件', { selector: '.case-tab-label' });
+  const trigger = screen.getByRole('button', { name: /最近关闭/ });
+  fireEvent.click(trigger);
+  const menu = await screen.findByRole('menu');
+  expect(menu).toBeTruthy();
+  const items = await screen.findAllByRole('menuitem');
+  expect(items.map((item) => item.textContent)).toEqual(['第二案件', '测试案件']);
+  expect(items[0].tabIndex).toBe(0);
+  expect(items[1].tabIndex).toBe(-1);
+
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(items[0]);
+  fireEvent.keyDown(items[0], { key: 'End' });
+  expect(document.activeElement).toBe(items[1]);
+  expect(items[1].tabIndex).toBe(0);
+  expect(items[0].tabIndex).toBe(-1);
+  fireEvent.keyDown(items[1], { key: 'Home' });
+  expect(document.activeElement).toBe(items[0]);
+  fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(items[1]);
+
+  fireEvent.keyDown(items[1], { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(trigger);
+  // 若被全局 Esc 二次点击，aria-expanded 会再次变为 true。
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+  fireEvent.click(trigger);
+  await screen.findByRole('menu');
+  fireEvent.pointerDown(document.body);
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+  fireEvent.click(trigger);
+  const item = await screen.findByRole('menuitem', { name: '测试案件' });
+  const outside = screen.getByRole('button', { name: '表格视图' });
+  outside.focus();
+  fireEvent.blur(item, { relatedTarget: outside });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  expect(document.activeElement).toBe(outside);
+  expect(document.activeElement).not.toBe(document.body);
 });

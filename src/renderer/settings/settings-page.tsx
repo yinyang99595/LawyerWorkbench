@@ -1,10 +1,10 @@
 import { type ReactElement, useEffect, useState } from 'react';
 import { UpdatePanel } from '../components/update-panel';
 import { CustomSelect } from '../components/custom-select';
-import { useOptionalTheme, useThemeControllerState, type ThemeController, type ThemePreference } from '../theme/theme-state';
+import { useOptionalTheme, useThemeControllerState, type ThemeController, type ThemePreference, type ThemeTransition } from '../theme/theme-state';
 import { DatabaseBackup, Settings } from 'lucide-react';
 import type { BackupSummary } from '../../shared/settings';
-import { DeepSeekSettingsPanel } from './deepseek-settings-panel';
+import { AiSettingsPanel } from './ai-settings-panel';
 import { AssistantRulesSettingsPanel } from './assistant-rules-settings';
 
 interface SettingsPageProps {
@@ -19,6 +19,11 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
   { value: 'system', label: '跟随系统' },
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' }
+];
+
+const THEME_TRANSITION_OPTIONS: Array<{ value: ThemeTransition; label: string }> = [
+  { value: 'ink', label: '水墨扩散（默认）' },
+  { value: 'icon', label: '图标轻切换' }
 ];
 
 function dataError(reason: unknown): string {
@@ -69,6 +74,14 @@ function SettingsPageContent({ onRead, onChoice, available, theme, focusSection,
     } catch { setError('主题保存失败，请稍后重试。'); } finally { setWorking(false); }
   };
 
+  const changeThemeTransition = async (next: ThemeTransition) => {
+    setWorking(true); setError(undefined); setMessage(undefined);
+    try {
+      await theme.setTransition(next);
+      setMessage(next === 'ink' ? '主题切换动画已设为水墨扩散。' : '主题切换动画已设为图标轻切换。');
+    } catch { setError('动画切换设置保存失败，请稍后重试。'); } finally { setWorking(false); }
+  };
+
   const createBackup = async () => {
     setWorking(true); setOperation('backup'); setError(undefined); setMessage(undefined);
     try {
@@ -99,8 +112,19 @@ function SettingsPageContent({ onRead, onChoice, available, theme, focusSection,
           onChange={(next) => { void changeTheme(next as ThemePreference); }}
         />
       </label>
-      <p className="subtle-empty">主题选择会立即生效并同步到顶栏切换按钮；“跟随系统”会随系统深浅色自动切换。</p></section>
-      <DeepSeekSettingsPanel />
+      <p className="subtle-empty">主题选择会立即生效并同步到顶栏切换按钮；“跟随系统”会随系统深浅色自动切换。</p>
+      <label className="field">动画切换
+        <CustomSelect
+          className="settings-theme-select"
+          aria-label="主题切换动画"
+          value={theme.transition}
+          options={THEME_TRANSITION_OPTIONS}
+          disabled={working}
+          onChange={(next) => { void changeThemeTransition(next as ThemeTransition); }}
+        />
+      </label>
+      <p className="subtle-empty">“水墨扩散”从点击位置展开新主题；“图标轻切换”只让按钮内的日 / 月图标轻微过渡。系统要求减少动效时自动改为即时切换。</p></section>
+      <AiSettingsPanel />
       <AssistantRulesSettingsPanel />
       <section className="form-section"><div className="section-title"><h2><DatabaseBackup size={17} /> 数据备份</h2></div><p className="subtle-empty">备份会包含本地数据库、受控文件和应用配置，并保存在当前用户的数据目录。普通 ZIP 备份未经加密，请妥善保管；软件不会自动上传或分享备份。</p>
         {lastBackup && <p>上次成功备份时间：{lastBackup}</p>}

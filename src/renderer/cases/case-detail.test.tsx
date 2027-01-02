@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultUiPreferences } from '../../shared/ui-preferences';
@@ -97,4 +97,28 @@ it('collapses the auxiliary client section and persists the preference', async (
   await waitFor(() => expect(uiPrefs.update).toHaveBeenCalledWith({ workspace: { auxCollapsed: true } }));
   expect(screen.queryByText('客户甲')).toBeNull();
   expect(screen.getByRole('button', { name: '展开辅助区' })).toBeTruthy();
+});
+
+it('“更多”菜单：局部 Esc 关闭并返还焦点、外部点击和 Tab/失焦关闭', async () => {
+  render(<CaseDetail id="c1" initialTab="overview" onBack={vi.fn()} onEdit={vi.fn()} onChanged={vi.fn()} />);
+  await screen.findByText('合同纠纷');
+  const trigger = screen.getByRole('button', { name: /更多 ·/ });
+  fireEvent.click(trigger);
+  expect(await screen.findByRole('menu')).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(trigger);
+
+  fireEvent.click(trigger);
+  await screen.findByRole('menu');
+  fireEvent.pointerDown(document.body);
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+  fireEvent.click(trigger);
+  await screen.findByRole('menu');
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'Tab' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
 });

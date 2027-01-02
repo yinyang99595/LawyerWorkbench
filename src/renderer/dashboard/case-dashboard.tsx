@@ -10,6 +10,7 @@ import { HomeLayout } from './home-layout';
 import { DeadlinesModule, HearingsModule, HomeKpiTiles, QuickActionsModule, RecentCasesModule, RecentClientsModule, RecentDocumentsModule, RecentMaterialsModule, RecentVisitsModule, StatsModule, TimelineModule, type DashboardVisit, type EvidenceDashboardData, type HomeData, type HomeHandlers } from './home-modules';
 import { resolveVisitResume } from './visit-resume';
 import { SkeletonList, useDelayedLoading } from '../components/skeleton';
+import { prefersReducedMotion } from '../components/motion';
 
 interface CaseDashboardProps {
   recent?: Visit[];
@@ -28,6 +29,12 @@ interface CaseDashboardProps {
 }
 
 interface UndoEntry { id: string; title: string; }
+interface FocusOrigin { focused: boolean; moduleId?: string; }
+type PendingFocus = { kind: 'task'; moduleId: string; taskId: string } | { kind: 'module'; moduleId: string };
+
+const UNDO_WINDOW_MS = 6000;
+const UNDO_MAX_ENTRIES = 5;
+const UNDO_TICK_MS = 100;
 
 export function CaseDashboardView({ recent, create, openVisit, onResumeVisit, openSchedule, onCreate, onOpen, onBrowse, onBrowseClients, onOpenClient, onOpenCaseTarget, onOpenTasks }: CaseDashboardProps): ReactElement {
   const [data, setData] = useState<HomeData>();
@@ -36,12 +43,30 @@ export function CaseDashboardView({ recent, create, openVisit, onResumeVisit, op
   const [actionError, setActionError] = useState<string>();
   const [layoutError, setLayoutError] = useState<string>();
   const [editing, setEditing] = useState(false);
-  const [undo, setUndo] = useState<UndoEntry>();
+  const [undoQueue, setUndoQueue] = useState<UndoEntry[]>([]);
   const [undoError, setUndoError] = useState<string>();
-  const [busyTask, setBusyTask] = useState<string>();
+  const [undoNotice, setUndoNotice] = useState<string>();
+  const [undoAnnouncement, setUndoAnnouncement] = useState('');
+  const [undoBusyId, setUndoBusyId] = useState<string>();
+  const [undoPaused, setUndoPaused] = useState(false);
+  const [undoRemainingSeconds, setUndoRemainingSeconds] = useState(Math.ceil(UNDO_WINDOW_MS / 1000));
+  const [undoProgressScale, setUndoProgressScale] = useState(1);
+  const [busyTaskIds, setBusyTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [leavingTasks, setLeavingTasks] = useState<ReadonlySet<string>>(() => new Set());
+  const leaveTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const homeSkeleton = useDelayedLoading(!data?.dashboard && !error);
   const version = useRef(0);
-  const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const undoQueueRef = useRef<UndoEntry[]>([]);
+  const undoRemainingRef = useRef(UNDO_WINDOW_MS);
+  const undoLastTickRef = useRef(0);
+  const undoPauseRef = useRef({ hover: false, focus: false, hidden: false });
+  const undoTickerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const undoBusyRef = useRef<string | undefined>(undefined);
+  const busyTaskRef = useRef<Set<string>>(new Set());
+  const focusOriginRef = useRef<Map<string, FocusOrigin>>(new Map());
+  const pendingFocusRef = useRef<PendingFocus | null>(null);
+  const tickUndoRef = useRef<() => void>(() => undefined);
 
   const loadDashboard = useCallback(async () => {
     const api = window.lawyerWorkbench;
@@ -94,43 +119,258 @@ export function CaseDashboardView({ recent, create, openVisit, onResumeVisit, op
     return () => { active = false; };
   }, [recent, prefs.caseMemory]);
 
-  useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
+  const clearUndoTicker = useCallback(() => {
+    if (undoTickerRef.current !== undefined) {
+      clearInterval(undoTickerRef.current);
+      undoTickerRef.current = undefined;
+    }
+  }, []);
 
-  const completeTask = useCallback((task: CaseDashboard['deadlines'][number]) => {
-    if (busyTask) return;
-    setBusyTask(task.id); setUndoError(undefined); setActionError(undefined);
-    if (undoTimer.current) clearTimeout(undoTimer.current);
+  useEffect(() => () => {
+    if (undoTickerRef.current !== undefined) clearInterval(undoTickerRef.current);
+    undoTickerRef.current = undefined;
+    for (const timer of leaveTimers.current.values()) clearTimeout(timer);
+    leaveTimers.current.clear();
+  }, []);
+
+  const updateUndoVisuals = useCallback(() => {
+    const remaining = Math.max(0, undoRemainingRef.current);
+    setUndoProgressScale(Math.max(0, Math.min(1, remaining / UNDO_WINDOW_MS)));
+    setUndoRemainingSeconds(Math.max(0, Math.ceil(remaining / 1000)));
+  }, []);
+
+  const expireUndo = useCallback(() => {
+    undoQueueRef.current = [];
+    setUndoQueue([]);
+    undoRemainingRef.current = 0;
+    clearUndoTicker();
+    setUndoProgressScale(0);
+    setUndoRemainingSeconds(0);
+    setUndoPaused(false);
+    undoPauseRef.current = { hover: false, focus: false, hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden' };
+    setUndoError(undefined);
+    setUndoNotice(undefined);
+    undoBusyRef.current = undefined;
+    setUndoBusyId(undefined);
+    setUndoAnnouncement('撤销时限已到，已完成任务不再保留撤销入口。');
+  }, [clearUndoTicker]);
+
+  const tickUndo = useCallback(() => {
+    if (!undoQueueRef.current.length) return;
+    const now = Date.now();
+    if (undoBusyRef.current) {
+      undoLastTickRef.current = now;
+      return;
+    }
+    const pause = undoPauseRef.current;
+    const paused = pause.hover || pause.focus || pause.hidden;
+    if (!paused) {
+      const elapsed = Math.max(0, now - undoLastTickRef.current);
+      undoRemainingRef.current = Math.max(0, undoRemainingRef.current - elapsed);
+    }
+    undoLastTickRef.current = now;
+    if (undoRemainingRef.current <= 0 && !paused) {
+      expireUndo();
+      return;
+    }
+    updateUndoVisuals();
+  }, [expireUndo, updateUndoVisuals]);
+  tickUndoRef.current = tickUndo;
+
+  const syncUndoPause = useCallback((key: 'hover' | 'focus' | 'hidden', value: boolean) => {
+    const current = undoPauseRef.current;
+    if (current[key] === value) return;
+    const wasPaused = current.hover || current.focus || current.hidden;
+    const now = Date.now();
+    if (!wasPaused && undoQueueRef.current.length) {
+      undoRemainingRef.current = Math.max(0, undoRemainingRef.current - (now - undoLastTickRef.current));
+    }
+    undoLastTickRef.current = now;
+    current[key] = value;
+    const paused = current.hover || current.focus || current.hidden;
+    setUndoPaused(paused);
+    if (!paused) undoLastTickRef.current = now;
+    if (undoQueueRef.current.length && undoRemainingRef.current <= 0 && !paused) {
+      expireUndo();
+      return;
+    }
+    if (undoQueueRef.current.length) updateUndoVisuals();
+  }, [expireUndo, updateUndoVisuals]);
+
+  useEffect(() => {
+    const updateVisibility = () => syncUndoPause('hidden', document.visibilityState === 'hidden');
+    updateVisibility();
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => document.removeEventListener('visibilitychange', updateVisibility);
+  }, [syncUndoPause]);
+
+  const removeTaskFromDashboard = useCallback((taskId: string) => {
+    version.current++;
+    setData(current => current?.dashboard ? { ...current, dashboard: { ...current.dashboard, deadlines: current.dashboard.deadlines.filter(item => item.id !== taskId) } } : current);
+  }, []);
+
+  const captureFocusTarget = useCallback((taskId: string): PendingFocus | null => {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'));
+    if (rows.length === 0) return null;
+    const active = document.activeElement;
+    const origin = focusOriginRef.current.get(taskId);
+    const activeRow = rows.find((row) => Boolean(active && row.contains(active))) ?? null;
+    const focusInside = Boolean(activeRow && activeRow.dataset.taskId === taskId);
+    const lostFromOrigin = Boolean(origin?.focused && (!active || active === document.body));
+    if (!focusInside && !lostFromOrigin) return null;
+    const row = activeRow ?? rows.find((item) => item.dataset.taskId === taskId && (!origin?.moduleId || item.closest<HTMLElement>('[data-module]')?.dataset.module === origin.moduleId)) ?? rows.find((item) => item.dataset.taskId === taskId);
+    if (!row) return null;
+    const moduleElement = row.closest<HTMLElement>('[data-module]');
+    const moduleId = moduleElement?.dataset.module;
+    if (!moduleElement || !moduleId) return null;
+    const moduleRows = Array.from(moduleElement.querySelectorAll<HTMLElement>('[data-task-id]'));
+    const isValid = (item: HTMLElement) => item !== row && item.dataset.leaving !== 'true' && item.dataset.taskId !== taskId;
+    const index = moduleRows.indexOf(row);
+    const next = moduleRows.slice(index + 1).find(isValid) ?? moduleRows.slice(0, index).reverse().find(isValid);
+    if (next?.dataset.taskId) return { kind: 'task', moduleId, taskId: next.dataset.taskId };
+    return { kind: 'module', moduleId };
+  }, []);
+
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    const scopes = Array.from(document.querySelectorAll<HTMLElement>('[data-module]'));
+    const scope = scopes.find((element) => element.dataset.module === target.moduleId);
+    if (!scope) { pendingFocusRef.current = null; return; }
+    if (target.kind === 'module') {
+      pendingFocusRef.current = null;
+      scope.focus();
+      return;
+    }
+    const rows = Array.from(scope.querySelectorAll<HTMLElement>('[data-task-id]'));
+    const row = rows.find((element) => element.dataset.taskId === target.taskId && element.dataset.leaving !== 'true');
+    const checkbox = row?.querySelector<HTMLInputElement>('[data-task-checkbox]');
+    pendingFocusRef.current = null;
+    checkbox?.focus();
+  }, [data]);
+
+  const finishTaskLeave = useCallback((taskId: string) => {
+    const timer = leaveTimers.current.get(taskId);
+    if (timer) { clearTimeout(timer); leaveTimers.current.delete(taskId); }
+    const target = captureFocusTarget(taskId);
+    focusOriginRef.current.delete(taskId);
+    if (target) pendingFocusRef.current = target;
+    removeTaskFromDashboard(taskId);
+    setLeavingTasks(current => {
+      if (!current.has(taskId)) return current;
+      const next = new Set(current);
+      next.delete(taskId);
+      return next;
+    });
+  }, [captureFocusTarget, removeTaskFromDashboard]);
+
+  const markTaskBusy = useCallback((taskId: string, busy: boolean) => {
+    if (busy) busyTaskRef.current.add(taskId);
+    else busyTaskRef.current.delete(taskId);
+    setBusyTaskIds(new Set(busyTaskRef.current));
+  }, []);
+
+  const pushUndo = useCallback((task: UndoEntry) => {
+    let next = [...undoQueueRef.current.filter((entry) => entry.id !== task.id), { id: task.id, title: task.title }];
+    let overflow = false;
+    if (next.length > UNDO_MAX_ENTRIES) {
+      next = next.slice(next.length - UNDO_MAX_ENTRIES);
+      overflow = true;
+    }
+    undoQueueRef.current = next;
+    setUndoQueue(next);
+    setUndoError(undefined);
+    setUndoNotice(overflow ? `仅保留最近 ${UNDO_MAX_ENTRIES} 条撤销记录，较早的入口已移出。` : undefined);
+    undoRemainingRef.current = UNDO_WINDOW_MS;
+    undoLastTickRef.current = Date.now();
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    undoPauseRef.current = { hover: false, focus: false, hidden };
+    setUndoPaused(hidden);
+    setUndoProgressScale(1);
+    setUndoRemainingSeconds(Math.ceil(UNDO_WINDOW_MS / 1000));
+    if (undoTickerRef.current === undefined) undoTickerRef.current = setInterval(() => tickUndoRef.current(), UNDO_TICK_MS);
+    setUndoAnnouncement(`任务「${task.title}」已完成${next.length > 1 ? `，还有 ${next.length - 1} 条待撤销` : ''}。`);
+  }, []);
+
+  const completeTask = useCallback((task: CaseDashboard['deadlines'][number], origin?: HTMLElement) => {
+    if (busyTaskRef.current.has(task.id)) return;
+    const active = document.activeElement;
+    focusOriginRef.current.set(task.id, {
+      focused: Boolean(origin && active && (active === origin || origin.contains(active))),
+      moduleId: origin?.closest<HTMLElement>('[data-module]')?.dataset.module
+    });
+    markTaskBusy(task.id, true);
+    setUndoError(undefined);
+    setActionError(undefined);
     void (async () => {
       try {
         await window.lawyerWorkbench.tasks.setStatus(task.id, '已完成');
-        version.current++;
-        setData(current => current?.dashboard ? { ...current, dashboard: { ...current.dashboard, deadlines: current.dashboard.deadlines.filter(item => item.id !== task.id) } } : current);
-        setUndo({ id: task.id, title: task.title });
-        undoTimer.current = setTimeout(() => { setUndo(undefined); setUndoError(undefined); }, 6000);
+        if (prefersReducedMotion()) {
+          const target = captureFocusTarget(task.id);
+          focusOriginRef.current.delete(task.id);
+          if (target) pendingFocusRef.current = target;
+          removeTaskFromDashboard(task.id);
+        } else {
+          setLeavingTasks(current => new Set(current).add(task.id));
+          // 兜底：略长于 --dur-task-leave，仅在 animationend 未触发（如动画被禁用/测试环境）时清理行。
+          const existing = leaveTimers.current.get(task.id);
+          if (existing) clearTimeout(existing);
+          leaveTimers.current.set(task.id, setTimeout(() => finishTaskLeave(task.id), 320));
+        }
+        pushUndo({ id: task.id, title: task.title });
       } catch {
+        focusOriginRef.current.delete(task.id);
         setActionError('任务完成失败，已保留待办，请稍后重试。');
       } finally {
-        setBusyTask(undefined);
+        markTaskBusy(task.id, false);
       }
     })();
-  }, [busyTask]);
+  }, [captureFocusTarget, finishTaskLeave, markTaskBusy, pushUndo, removeTaskFromDashboard]);
 
   const undoComplete = useCallback(() => {
-    if (!undo || busyTask) return;
-    setBusyTask(undo.id); setUndoError(undefined);
+    const entry = undoQueueRef.current[undoQueueRef.current.length - 1];
+    if (!entry || undoBusyRef.current) return;
+    undoBusyRef.current = entry.id;
+    setUndoBusyId(entry.id);
+    setUndoError(undefined);
     void (async () => {
       try {
-        await window.lawyerWorkbench.tasks.setStatus(undo.id, '待处理');
-        setUndo(undefined); setUndoError(undefined);
-        if (undoTimer.current) clearTimeout(undoTimer.current);
+        await window.lawyerWorkbench.tasks.setStatus(entry.id, '待处理');
+        const next = undoQueueRef.current.filter((item) => item.id !== entry.id);
+        undoQueueRef.current = next;
+        setUndoQueue(next);
+        focusOriginRef.current.delete(entry.id);
+        // 如果退场动画尚未结束，先取消退场，避免撤销时“先消失再出现”。
+        const leaveTimer = leaveTimers.current.get(entry.id);
+        if (leaveTimer) { clearTimeout(leaveTimer); leaveTimers.current.delete(entry.id); }
+        setLeavingTasks(current => {
+          if (!current.has(entry.id)) return current;
+          const nextLeaving = new Set(current);
+          nextLeaving.delete(entry.id);
+          return nextLeaving;
+        });
+        if (next.length === 0) {
+          clearUndoTicker();
+          undoRemainingRef.current = 0;
+          setUndoProgressScale(0);
+          setUndoRemainingSeconds(0);
+          setUndoPaused(false);
+          undoPauseRef.current = { hover: false, focus: false, hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden' };
+          setUndoNotice(undefined);
+        } else {
+          updateUndoVisuals();
+        }
+        setUndoAnnouncement(`已撤销「${entry.title}」，任务已恢复为待处理。`);
         await loadDashboard();
       } catch {
         setUndoError('撤销失败，任务保持已完成，请重试。');
+        setUndoAnnouncement('撤销失败，任务保持已完成，请重试。');
       } finally {
-        setBusyTask(undefined);
+        undoBusyRef.current = undefined;
+        setUndoBusyId(undefined);
       }
     })();
-  }, [undo, busyTask, loadDashboard]);
+  }, [clearUndoTicker, loadDashboard, updateUndoVisuals]);
 
   const persistHome = useCallback((home: HomeModuleSetting[]) => {
     const previous = prefs.home;
@@ -179,13 +419,15 @@ export function CaseDashboardView({ recent, create, openVisit, onResumeVisit, op
     onOpenClient,
     openCaseTarget: onOpenCaseTarget,
     completeTask,
+    leavingTaskIds: leavingTasks,
+    finishTaskLeave,
     onOpenTasks
   };
 
   const renderModule = (id: HomeModuleId): ReactElement => {
     switch (id) {
-      case 'timeline': return <TimelineModule data={data ?? {}} handlers={handlers} busyTask={busyTask} />;
-      case 'deadlines': return <DeadlinesModule data={data ?? {}} handlers={handlers} busyTask={busyTask} />;
+      case 'timeline': return <TimelineModule data={data ?? {}} handlers={handlers} busyTaskIds={busyTaskIds} />;
+      case 'deadlines': return <DeadlinesModule data={data ?? {}} handlers={handlers} busyTaskIds={busyTaskIds} />;
       case 'recent-visits': return <RecentVisitsModule data={data ?? {}} handlers={handlers} />;
       case 'recent-cases': return <RecentCasesModule data={data ?? {}} handlers={handlers} />;
       case 'recent-documents': return <RecentDocumentsModule data={data ?? {}} handlers={handlers} />;
@@ -198,16 +440,26 @@ export function CaseDashboardView({ recent, create, openVisit, onResumeVisit, op
     }
   };
 
+  const latestUndo = undoQueue[undoQueue.length - 1];
   return <section className="dashboard-page">
     <div className="page-heading">
       <div className="page-heading-main">
         <div><p className="eyebrow">案件工作台</p><h1>工作台</h1></div>
-        {undo && <div className="undo-toast" role="status">
-          <span className="undo-toast-progress" aria-hidden="true" />
-          <span>已完成「{undo.title}」</span>
-          <button type="button" className="text-button" disabled={Boolean(busyTask)} onClick={undoComplete}><Undo2 size={15} aria-hidden="true" /> 撤销</button>
-          {undoError && <span className="undo-error" role="alert">{undoError}</span>}
+        {latestUndo && <div
+          className="undo-toast"
+          onMouseOver={() => syncUndoPause('hover', true)}
+          onMouseOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) syncUndoPause('hover', false); }}
+          onFocus={() => syncUndoPause('focus', true)}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) syncUndoPause('focus', false); }}
+        >
+          <span className="undo-toast-progress" aria-hidden="true" style={{ transform: `scaleX(${undoProgressScale})` }} />
+          <span className="undo-toast-message">已完成「{latestUndo.title}」{undoQueue.length > 1 ? `，还有 ${undoQueue.length - 1} 条待撤销` : ''}</span>
+          <span className="undo-toast-remaining" aria-hidden="true">{undoPaused ? `已暂停 · 剩余 ${undoRemainingSeconds} 秒` : `剩余 ${undoRemainingSeconds} 秒`}</span>
+          <button type="button" className="text-button" disabled={Boolean(undoBusyId)} onClick={undoComplete}><Undo2 size={15} aria-hidden="true" /> 撤销</button>
+          {undoError && <span className="undo-toast-error">{undoError}</span>}
+          {undoNotice && <span className="undo-toast-notice">{undoNotice}</span>}
         </div>}
+        <p className="sr-only" role="status">{undoAnnouncement}</p>
       </div>
       <button className="primary-button" onClick={onCreate}><Plus size={17} /> 新建案件</button>
     </div>

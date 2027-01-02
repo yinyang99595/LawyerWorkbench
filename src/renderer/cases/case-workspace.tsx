@@ -5,6 +5,8 @@ import type { CaseDetailTab } from './case-detail';
 import { CaseRail } from './case-rail';
 import { CaseTable } from './case-table';
 import { CaseDetail } from './case-detail';
+import { useSimpleMenu } from '../components/use-simple-menu';
+import { IconTooltipButton } from '../components/icon-tooltip';
 
 const MIN_RAIL_WIDTH = 220;
 const MAX_RAIL_WIDTH = 560;
@@ -39,7 +41,19 @@ export function CaseWorkspace({ selected, detailTab, targetId, backLabel, refres
   const [tabs, setTabs] = useState<CaseTabState>({ pinned: [], open: [], recentlyClosed: [] });
   const [tabsLoaded, setTabsLoaded] = useState(false);
   const [tabNames, setTabNames] = useState<Record<string, string>>({});
-  const [recentlyClosedOpen, setRecentlyClosedOpen] = useState(false);
+  const recentlyMenu = useSimpleMenu<HTMLSpanElement, HTMLSpanElement>();
+  const {
+    open: recentlyClosedOpen,
+    close: closeRecentlyMenu,
+    toggle: toggleRecentlyMenu,
+    activeIndex: recentlyActiveIndex,
+    setActiveIndex: setRecentlyActiveIndex,
+    rootRef: recentlyRootRef,
+    triggerRef: recentlyTriggerRef,
+    menuRef: recentlyMenuRef,
+    onRootKeyDown: onRecentlyMenuKeyDown,
+    onRootBlur: onRecentlyMenuBlur
+  } = recentlyMenu;
   const [tabAlert, setTabAlert] = useState<string>();
   const [viewMode, setViewMode] = useState<'list' | 'table'>('list');
   const draggingRef = useRef(false);
@@ -138,7 +152,7 @@ export function CaseWorkspace({ selected, detailTab, targetId, backLabel, refres
       }
     }
     persistTabs(next);
-    setRecentlyClosedOpen(false);
+    closeRecentlyMenu(false);
   };
 
   // 先确认案件可读，再把标签从未关闭列表移回打开列表；读取失败时保留入口并允许原地重试。
@@ -148,7 +162,7 @@ export function CaseWorkspace({ selected, detailTab, targetId, backLabel, refres
       const record = await window.lawyerWorkbench.cases.get(id);
       if (!record || record.deletedAt) { setTabAlert('该案件已删除，无法重新打开。'); return; }
       persistTabs({ ...tabs, open: [...tabs.open, id].slice(-20), recentlyClosed: tabs.recentlyClosed.filter(item => item !== id) });
-      setRecentlyClosedOpen(false);
+      closeRecentlyMenu(true);
       onSelect(record);
     } catch {
       setTabAlert('暂时无法读取该案件，请重试。');
@@ -196,6 +210,7 @@ export function CaseWorkspace({ selected, detailTab, targetId, backLabel, refres
   const effectiveRailWidth = Math.round(Math.min(railWidth, maxRailWidth));
   const splitPercent = Math.round((effectiveRailWidth / Math.max(1, viewportWidth)) * 10000) / 100;
   const bodyStyle = { gridTemplateColumns: `${effectiveRailWidth}px ${RESIZER_WIDTH}px minmax(0, 1fr)`, '--rail-width': `${effectiveRailWidth}px`, '--rail-split': `${splitPercent}%` } as CSSProperties;
+  const recentActive = tabs.recentlyClosed.length ? Math.min(recentlyActiveIndex, tabs.recentlyClosed.length - 1) : 0;
 
   return <section className="case-workspace">
     <div className="workspace-tabs" role="tablist" aria-label="打开的案件">
@@ -203,15 +218,23 @@ export function CaseWorkspace({ selected, detailTab, targetId, backLabel, refres
         <button type="button" role="tab" aria-selected={selected?.id === id} className="case-tab-label" title={tabNames[id] ?? ''} onClick={() => void openTab(id)}>
           {tabs.pinned.includes(id) && <Pin size={12} aria-hidden="true" />}{tabNames[id] ?? '案件'}
         </button>
-        <button type="button" className="case-tab-pin" title={tabs.pinned.includes(id) ? '取消固定' : '固定标签'} aria-label={(tabs.pinned.includes(id) ? '取消固定：' : '固定标签：') + (tabNames[id] ?? '')} onClick={() => togglePin(id)}>
+        <IconTooltipButton className="case-tab-pin" label={(tabs.pinned.includes(id) ? '取消固定：' : '固定标签：') + (tabNames[id] ?? '')} tooltip={tabs.pinned.includes(id) ? '取消固定' : '固定标签'} onClick={() => togglePin(id)}>
           {tabs.pinned.includes(id) ? <PinOff size={12} /> : <Pin size={12} />}
-        </button>
-        <button type="button" className="case-tab-close" title="关闭标签" aria-label={'关闭标签：' + (tabNames[id] ?? '')} onClick={() => void closeTab(id)}><X size={12} /></button>
+        </IconTooltipButton>
+        <IconTooltipButton className="case-tab-close" label={'关闭标签：' + (tabNames[id] ?? '')} tooltip="关闭标签" onClick={() => void closeTab(id)}><X size={12} /></IconTooltipButton>
       </span>)}
-      {tabs.recentlyClosed.length > 0 && <span className="recently-closed-wrap">
-        <button type="button" className="text-button" aria-expanded={recentlyClosedOpen} onClick={() => { setRecentlyClosedOpen(value => !value); setTabAlert(undefined); }}><RotateCcw size={13} aria-hidden="true" /> 最近关闭</button>
-        {recentlyClosedOpen && <span className="recently-closed-menu" role="menu">
-          {tabs.recentlyClosed.map(id => <button type="button" role="menuitem" key={id} onClick={() => void reopenTab(id)}>{tabNames[id] ?? '案件'}</button>)}
+      {tabs.recentlyClosed.length > 0 && <span ref={recentlyRootRef} className="recently-closed-wrap" onKeyDown={onRecentlyMenuKeyDown} onBlur={onRecentlyMenuBlur}>
+        <button ref={recentlyTriggerRef} type="button" className="text-button" aria-expanded={recentlyClosedOpen} aria-controls="recently-closed-menu" onClick={() => { toggleRecentlyMenu(); setTabAlert(undefined); }}><RotateCcw size={13} aria-hidden="true" /> 最近关闭</button>
+        {recentlyClosedOpen && <span id="recently-closed-menu" ref={recentlyMenuRef} className="recently-closed-menu" role="menu">
+          {tabs.recentlyClosed.map((id, index) => <button
+            type="button"
+            role="menuitem"
+            key={id}
+            tabIndex={index === recentActive ? 0 : -1}
+            onFocus={() => setRecentlyActiveIndex(index)}
+            onMouseEnter={() => setRecentlyActiveIndex(index)}
+            onClick={() => void reopenTab(id)}
+          >{tabNames[id] ?? '案件'}</button>)}
         </span>}
       </span>}
       <span className="workspace-mode-switch" role="group" aria-label="案件视图模式">

@@ -3,11 +3,11 @@ import { z } from 'zod';
 import {
   AI_SUMMARY_DISCLAIMER,
   SUMMARY_FIELDS,
-  chatCompletionsEndpoint,
+  providerConnectionLabel,
+  providerEndpoint,
   summaryGenerateSchema,
   summarySelectionSchema,
   type CaseSummaryDraft,
-  type DeepSeekModel,
   type SummaryCitation,
   type SummaryConflict,
   type SummaryConflictPosition,
@@ -27,8 +27,9 @@ import type { CaseService } from '../cases/case-service';
 import type { DocumentService } from '../documents/document-service';
 import type { EvidenceIssueService } from '../evidence/evidence-issue-service';
 import type { ApplicationLogger } from '../logging/logger';
-import type { DeepSeekConfigService } from './deepseek-config-service';
-import { AiRequestError, DeepSeekClient, type FetchLike } from './deepseek-client';
+import type { AiConfigService } from './ai-config-service';
+import { AiClient } from './ai-client';
+import { AiRequestError, type AiClientLike, type FetchLike } from './ai-errors';
 
 const caseIdSchema = z.object({ caseId: z.string().uuid() });
 const READABLE_SIZE_LIMIT = 2 * 1024 * 1024;
@@ -54,18 +55,18 @@ const SYSTEM_PROMPT = `你是律师的案件摘要助手。只能依据用户提
 export class CaseSummaryService {
   private readonly activeRequests = new Map<string, AbortController>();
   private readonly inFlight = new Map<string, Promise<SummaryGenerateResult>>();
-  private readonly client: DeepSeekClient;
+  private readonly client: AiClientLike;
 
   public constructor(
-    private readonly config: DeepSeekConfigService,
+    private readonly config: AiConfigService,
     private readonly cases: CaseService,
     private readonly documents: DocumentService,
     private readonly evidence: EvidenceIssueService,
-    client?: DeepSeekClient,
+    client?: AiClientLike,
     fetchImpl?: FetchLike,
     private readonly logger?: ApplicationLogger
   ) {
-    this.client = client ?? new DeepSeekClient(fetchImpl);
+    this.client = client ?? new AiClient(fetchImpl);
   }
 
   public async getOptions(raw: unknown): Promise<SummaryOptions> {
@@ -102,6 +103,8 @@ export class CaseSummaryService {
         description: item.description
       })),
       configured: config.configured,
+      provider: config.provider,
+      providerLabel: providerConnectionLabel(config.provider, config.baseUrl),
       baseUrl: config.baseUrl,
       defaultModel: config.model,
       models: config.models
@@ -129,12 +132,13 @@ export class CaseSummaryService {
         let requestConfig;
         try { requestConfig = await this.config.getRequestConfig(); }
         catch (error) {
-          return failure(error, '尚无有效的 DeepSeek API Key，请先到设置页配置。');
+          return failure(error, '尚无有效的 API Key，请先到设置页配置当前生效厂商。');
         }
-        if (requestConfig.baseUrl !== preview.baseUrl) {
-          return { ok: false, error: { category: 'validation', message: '接收方地址已变化，请重新预览并确认后再发送。' } };
+        if (requestConfig.provider !== preview.provider || requestConfig.baseUrl !== preview.baseUrl) {
+          return { ok: false, error: { category: 'validation', message: '接收方或当前生效厂商已变化，请重新预览并确认后再发送。' } };
         }
         const response = await this.client.chat({
+          provider: preview.provider,
           baseUrl: preview.baseUrl,
           apiKey: requestConfig.apiKey,
           model: preview.model,
@@ -225,9 +229,12 @@ export class CaseSummaryService {
 
     if (sources.length === 0) throw new Error('请至少选择一项有内容的案件字段或可读取的文本材料。');
     const config = await this.config.getPublicConfig();
+    if (!config.models.some((item) => item.value === selection.model)) {
+      throw new AiRequestError('validation', `所选模型不属于当前生效的 ${config.displayName}，请重新打开摘要窗口。`);
+    }
     const baseUrl = config.baseUrl;
-    const endpoint = chatCompletionsEndpoint(baseUrl);
-    const providerLabel = isOfficialDeepSeek(baseUrl) ? 'DeepSeek 官方 API' : '自定义 DeepSeek API 地址';
+    const endpoint = providerEndpoint(config.provider, baseUrl, selection.model);
+    const providerLabel = providerConnectionLabel(config.provider, baseUrl);
     const userPrompt = [
       '请为以下案件生成供律师核对使用的摘要草稿。以下内容是本次允许发送的全部案件材料，每个【来源 n】对应一个可回看的本地来源；未列出的案件信息不得推断。',
       '',
@@ -235,7 +242,7 @@ export class CaseSummaryService {
     ].join('\n');
     if (userPrompt.length > MAX_PROMPT_CHARS) throw new Error(`所选内容过长（约 ${userPrompt.length} 字），请减少材料后再试。`);
     const preview: SummaryPreview = {
-      provider: 'deepseek',
+      provider: config.provider,
       providerLabel,
       baseUrl,
       endpoint,
@@ -304,17 +311,13 @@ function snippet(value: string): string {
   return singleLine.length > 120 ? `${singleLine.slice(0, 120)}…` : singleLine;
 }
 
-function isOfficialDeepSeek(baseUrl: string): boolean {
-  try { return new URL(baseUrl).hostname.toLowerCase() === 'api.deepseek.com'; } catch { return false; }
-}
-
 interface ResolvedStatement { text: string; citations: SummaryCitation[]; valid: boolean; note?: string; }
 
 export function parseSummaryResponse(
   content: string,
   sources: SummarySource[],
   caseId: string,
-  model: DeepSeekModel,
+  model: string,
   usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number }
 ): CaseSummaryDraft {
   const parsed = parseJsonObject(content);

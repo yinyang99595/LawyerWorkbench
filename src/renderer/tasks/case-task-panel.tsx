@@ -2,6 +2,7 @@ import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactEle
 import { Check, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { TaskRecord } from '../../shared/tasks';
 import { AsyncActionFeedback, useAsyncAction } from '../components/use-async-action';
+import { IconTooltipButton } from '../components/icon-tooltip';
 import { DangerousActionConfirmation } from '../components/dangerous-action-confirmation';
 import { isTaskOverdue } from '../cases/date-labels';
 import { toLocalDateString } from './date-suggestion';
@@ -172,9 +173,9 @@ export function CaseTaskPanel({ caseId, targetId, onRecordOpened, onRecordMissin
             </small>
           </span>
           <span className="case-task-actions">
-            {task.status !== '已完成' && <button type="button" className="icon-button" title={'完成：' + task.title} aria-label={'完成：' + task.title} disabled={isWorking(`task:status:${task.id}`)} onClick={() => setStatus(task, '已完成')}><Check size={16} /></button>}
-            {task.status === '已完成' && <button type="button" className="icon-button" title={'重新打开：' + task.title} aria-label={'重新打开：' + task.title} disabled={isWorking(`task:status:${task.id}`)} onClick={() => setStatus(task, '待处理')}><RotateCcw size={16} /></button>}
-            <button type="button" className="icon-button" title={'删除：' + task.title} aria-label={'删除：' + task.title} disabled={isWorking(`task:status:${task.id}`)} onClick={() => setPendingDelete(task)}><Trash2 size={16} /></button>
+            {task.status !== '已完成' && <IconTooltipButton className="icon-button" label={'完成：' + task.title} disabled={isWorking(`task:status:${task.id}`)} onClick={() => setStatus(task, '已完成')}><Check size={16} /></IconTooltipButton>}
+            {task.status === '已完成' && <IconTooltipButton className="icon-button" label={'重新打开：' + task.title} disabled={isWorking(`task:status:${task.id}`)} onClick={() => setStatus(task, '待处理')}><RotateCcw size={16} /></IconTooltipButton>}
+            <IconTooltipButton className="icon-button" label={'删除：' + task.title} disabled={isWorking(`task:status:${task.id}`)} onClick={() => setPendingDelete(task)}><Trash2 size={16} /></IconTooltipButton>
           </span>
         </li>;
       })}

@@ -55,7 +55,7 @@ it('restores the filtered page and scroll while reloading changed rows', async (
   render(<App />);
   await userEvent.click(screen.getByRole('button', { name: '案件' }));
   await userEvent.type(screen.getByPlaceholderText(/搜索名称 \/ 案号 \/ 法院/), '合同{Enter}');
-  await userEvent.click(await screen.findByTitle('下一页'));
+  await userEvent.click(await screen.findByRole('button', { name: '下一页' }));
   const row = await screen.findByText('原记录');
   document.documentElement.scrollTop = 321;
   await userEvent.click(row);
@@ -86,8 +86,8 @@ it('returns to the exact calendar month and fetches fresh events', async () => {
   render(<App />);
   await userEvent.click(screen.getByRole('button', { name: '任务与日历' }));
   await userEvent.click(screen.getByRole('button', { name: '日历' }));
-  await userEvent.click(screen.getByTitle('下月'));
-  await userEvent.click(await screen.findByTitle('打开案件'));
+  await userEvent.click(screen.getByRole('button', { name: '下月' }));
+  await userEvent.click(await screen.findByRole('button', { name: '打开案件' }));
   const month = calendar.mock.calls[1][0];
   calendar.mockResolvedValue([]);
   await userEvent.click(await screen.findByText('返回详情'));

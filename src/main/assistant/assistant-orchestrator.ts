@@ -29,9 +29,10 @@ import {
   assistantRulesSaveSchema,
   type AssistantRulesView
 } from '../../shared/assistant-rules';
-import { DEEPSEEK_MODEL_OPTIONS, type AiErrorCategory, type DeepSeekModel } from '../../shared/ai';
+import { DEEPSEEK_MODEL_OPTIONS, providerConnectionLabel, type AiErrorCategory, type AiModelOption, type AiProviderId } from '../../shared/ai';
 import { SEARCH_SOURCE_TYPES, type SearchIndexSummary } from '../../shared/search';
-import { AiRequestError, DeepSeekClient } from '../ai/deepseek-client';
+import { AiClient } from '../ai/ai-client';
+import { AiRequestError } from '../ai/ai-errors';
 import type { DatabaseService, SqlParameter } from '../database/database-connection';
 import type { ApplicationLogger } from '../logging/logger';
 import { CitationValidator } from './citation-validator';
@@ -44,18 +45,21 @@ type Row = Record<string, SqlParameter>;
 interface AssistantConfigLike {
   getPublicConfig(): Promise<{
     configured: boolean;
+    provider: AiProviderId;
+    displayName: string;
     baseUrl: string;
-    model: DeepSeekModel;
-    models: ReadonlyArray<{ value: DeepSeekModel; label: string }>;
+    model: string;
+    models: ReadonlyArray<AiModelOption>;
   }>;
-  getRequestConfig(): Promise<{ baseUrl: string; model: DeepSeekModel; apiKey: string }>;
+  getRequestConfig(): Promise<{ provider: AiProviderId; displayName: string; baseUrl: string; model: string; apiKey: string }>;
 }
 
 interface StreamClientLike {
   streamChat(options: {
+    provider?: AiProviderId;
     baseUrl: string;
     apiKey: string;
-    model: DeepSeekModel;
+    model: string;
     messages: Array<{ role: 'system' | 'user'; content: string }>;
     maxTokens: number;
     signal?: AbortSignal;
@@ -120,7 +124,7 @@ export class AssistantOrchestrator {
     private readonly tools: ToolRegistry,
     private readonly config: AssistantConfigLike,
     private readonly logger?: ApplicationLogger,
-    private readonly client: StreamClientLike = new DeepSeekClient(),
+    private readonly client: StreamClientLike = new AiClient(),
     private readonly clock: () => Date = () => new Date()
   ) {}
 
@@ -171,8 +175,11 @@ export class AssistantOrchestrator {
       documents = info.documents;
       evidence = info.evidence;
     }
+    const providerLabel = providerConnectionLabel(config.provider, config.baseUrl);
     return {
       configured: config.configured,
+      provider: config.provider,
+      providerLabel,
       baseUrl: config.baseUrl,
       defaultModel: config.model,
       models: config.models.length > 0 ? config.models : DEEPSEEK_MODEL_OPTIONS,
@@ -294,18 +301,22 @@ export class AssistantOrchestrator {
       );
       return { kind: 'completed', requestId: payload.requestId, message };
     }
-    if (!prepared.configured || !prepared.systemPrompt || !prepared.userPrompt) {
-      return { kind: 'error', category: 'config', message: '尚未配置 DeepSeek API Key，请先到设置页填写并保存。' };
-    }
     let apiKey = '';
     let baseUrl = '';
+    let provider: AiProviderId = 'deepseek';
+    let providerLabel = 'AI 服务';
     try {
       const requestConfig = await this.config.getRequestConfig();
       apiKey = requestConfig.apiKey;
       baseUrl = requestConfig.baseUrl;
+      provider = requestConfig.provider;
+      providerLabel = requestConfig.displayName;
     } catch (error) {
-      const message = error instanceof AiRequestError ? error.message : '读取已保存的 DeepSeek API Key 失败，请到设置页重新保存。';
+      const message = error instanceof AiRequestError ? error.message : '读取已保存的 API Key 失败，请到设置页重新保存。';
       return { kind: 'error', category: 'config', message };
+    }
+    if (!prepared.configured || !prepared.systemPrompt || !prepared.userPrompt) {
+      return { kind: 'error', category: 'config', message: `尚未配置 ${providerLabel} API Key，请先到设置页填写并保存。` };
     }
     const exchange = await this.createExchange(request, prepared);
     const controller = new AbortController();
@@ -323,6 +334,8 @@ export class AssistantOrchestrator {
       requestId: payload.requestId,
       request,
       prepared,
+      provider,
+      providerLabel,
       baseUrl,
       apiKey,
       controller,
@@ -337,6 +350,8 @@ export class AssistantOrchestrator {
     requestId: string;
     request: AssistantRequest;
     prepared: AssistantPrepared;
+    provider: AiProviderId;
+    providerLabel: string;
     baseUrl: string;
     apiKey: string;
     controller: AbortController;
@@ -344,7 +359,7 @@ export class AssistantOrchestrator {
     assistantMessageId: string;
     emit?: (event: AssistantEvent) => void;
   }): Promise<void> {
-    const { requestId, request, prepared, baseUrl, apiKey, controller, threadId, assistantMessageId, emit } = params;
+    const { requestId, request, prepared, provider, providerLabel, baseUrl, apiKey, controller, threadId, assistantMessageId, emit } = params;
     const systemPrompt = prepared.systemPrompt;
     const userPrompt = prepared.userPrompt;
     let accumulated = '';
@@ -353,8 +368,9 @@ export class AssistantOrchestrator {
     };
     if (!systemPrompt || !userPrompt) return;
     try {
-      emitSafe({ requestId, type: 'status', stage: 'connecting', message: '正在连接 DeepSeek…' });
+      emitSafe({ requestId, type: 'status', stage: 'connecting', message: `正在连接 ${providerLabel}…` });
       const result = await this.client.streamChat({
+        provider,
         baseUrl,
         apiKey,
         model: prepared.model,
@@ -418,6 +434,9 @@ export class AssistantOrchestrator {
     const context = await this.validateRequestContext(request);
     const explicitSelection = request.selectedDocumentIds.length > 0 || request.selectedEvidenceIds.length > 0;
     const localOnly = !explicitSelection && isLocalLookupQuery(request.query);
+    if (!localOnly && config.models.length > 0 && !config.models.some((item) => item.value === request.model)) {
+      throw new ToolExecutionError(`所选模型不属于当前生效的 ${config.displayName}，请重新打开 AI 小助理。`, 'validation');
+    }
     let mode: 'local' | 'deepseek' = localOnly ? 'local' : 'deepseek';
     const toolResults: ToolCallResult[] = [];
     let localAnswer: string | null = null;
@@ -760,7 +779,7 @@ function assignSources(candidates: AssistantSourceCandidate[]): SourcesAssignmen
 }
 
 function buildLocalAnswer(results: ToolCallResult[], assignment: SourcesAssignment): string {
-  const lines: string[] = ['【本地查询结果 · 未调用 DeepSeek】'];
+  const lines: string[] = ['【本地查询结果 · 未调用 AI 服务】'];
   let hasAny = false;
   for (const result of results) {
     if (result.data.kind === 'schedule') {

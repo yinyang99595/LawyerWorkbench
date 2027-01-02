@@ -5,7 +5,9 @@ import { usePageState } from '../components/page-state';
 import { AsyncActionFeedback, useAsyncAction } from '../components/use-async-action';
 import { DangerousActionConfirmation } from '../components/dangerous-action-confirmation';
 import { CustomSelect } from '../components/custom-select';
+import { LoadingAnnouncement, SkeletonList, useDelayedLoading } from '../components/skeleton';
 import { StatusBadge } from './status-badge';
+import { IconTooltipButton } from '../components/icon-tooltip';
 
 interface CaseTableProps {
   selectedId?: string;
@@ -38,6 +40,9 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
   const [bulkBusy, setBulkBusy] = useState(false);
   const { feedback, isWorking, showFeedback } = useAsyncAction();
   const settingsLoaded = useRef(false);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const anchorIdRef = useRef<string | undefined>(undefined);
+  const showSkeleton = useDelayedLoading(loading);
 
   useEffect(() => {
     let active = true;
@@ -56,11 +61,12 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
     if (!window.lawyerWorkbench) { setLoading(false); setError('当前页面未连接桌面端。'); return; }
     setLoading(true);
     setError(undefined);
+    anchorIdRef.current = undefined;
     void window.lawyerWorkbench.cases.list(request).then(next => {
       if (!active) return;
       if (request.offset && request.offset >= next.total) {
         setRequest({ ...request, offset: Math.max(0, Math.ceil(next.total / request.limit) - 1) * request.limit });
-      } else { setResult(next); setSelection(new Set()); }
+      } else { setResult(next); setSelection(new Set()); anchorIdRef.current = undefined; }
     }).catch(() => { if (active) setError('案件表格加载失败，请稍后重试。'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -98,6 +104,7 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
     setColumnSort(current => current?.field === field
       ? { field, direction: current.direction === 'asc' ? 'desc' : 'asc' }
       : { field, direction: 'asc' });
+    anchorIdRef.current = undefined;
   };
 
   const chips = useMemo(() => {
@@ -142,13 +149,46 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
     handle.addEventListener('pointerup', up);
   };
 
-  const toggleRow = (id: string) => setSelection(current => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
-  const toggleAll = () => setSelection(current => current.size === sortedItems.length ? new Set() : new Set(sortedItems.map(item => item.id)));
+  const toggleRow = (id: string, extendRange: boolean) => {
+    const anchorId = anchorIdRef.current;
+    const targetIndex = sortedItems.findIndex((item) => item.id === id);
+    const anchorIndex = anchorId ? sortedItems.findIndex((item) => item.id === anchorId) : -1;
+    if (extendRange && anchorIndex >= 0 && targetIndex >= 0) {
+      const start = Math.min(anchorIndex, targetIndex);
+      const end = Math.max(anchorIndex, targetIndex);
+      const rangeIds = sortedItems.slice(start, end + 1).map((item) => item.id);
+      setSelection((current) => {
+        const allSelected = rangeIds.every((rangeId) => current.has(rangeId));
+        const next = new Set(current);
+        for (const rangeId of rangeIds) {
+          if (allSelected) next.delete(rangeId);
+          else next.add(rangeId);
+        }
+        return next;
+      });
+      return;
+    }
+    setSelection((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    anchorIdRef.current = id;
+  };
+  const clearSelection = () => {
+    setSelection(new Set());
+    anchorIdRef.current = undefined;
+  };
+  const toggleAll = () => {
+    anchorIdRef.current = undefined;
+    setSelection((current) => current.size === sortedItems.length && sortedItems.length > 0 ? new Set() : new Set(sortedItems.map((item) => item.id)));
+  };
   const selectedRecords = sortedItems.filter(item => selection.has(item.id));
+  const allSelected = sortedItems.length > 0 && selection.size === sortedItems.length;
+  const someSelected = selection.size > 0 && !allSelected;
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected;
+  }, [someSelected, selection.size, sortedItems.length]);
 
   const copySelected = async () => {
     const text = selectedRecords.map(item => [item.caseNumber ?? '无案号', item.caseName, item.status, item.hearingDate ?? '—'].join(' | ')).join('\n');
@@ -180,7 +220,7 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
         try { await operation(record); } catch { failed.push(record.caseName); }
       }
       await window.lawyerWorkbench.cases.list(request).then(setResult).catch(() => undefined);
-      setSelection(new Set());
+      clearSelection();
       if (failed.length === targets.length) showFeedback({ kind: 'error', message: `${successLabel}失败 ${failed.length} 件：${failed.join('、')}。请检查后重试。` });
       else if (failed.length) showFeedback({ kind: 'warning', message: `${successLabel} ${targets.length - failed.length} 件，失败 ${failed.length} 件：${failed.join('、')}。请检查后重试失败项。` });
       else showFeedback({ kind: 'success', message: `${successLabel} ${targets.length} 件。` });
@@ -223,8 +263,9 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
       </button>)}
     </div>
     <AsyncActionFeedback feedback={feedback} isWorking={isWorking} />
-    {selection.size > 0 && <div className="bulk-bar" role="toolbar" aria-label="批量操作">
+    {selection.size > 0 && <div className="bulk-bar" role="toolbar" aria-label="批量操作" aria-busy={bulkBusy || undefined}>
       <strong>已选 {selection.size} 件</strong>
+      <span className="bulk-busy" role="status">{bulkBusy ? <><span className="spinner" aria-hidden="true" />处理中…</> : ''}</span>
       <button type="button" className="secondary-button" onClick={() => void copySelected()}><Copy size={15} /> 快捷复制{copyStatus === 'copied' ? '（已复制）' : copyStatus === 'failed' ? '（复制失败）' : ''}</button>
       <button type="button" className="secondary-button" disabled={bulkBusy} onClick={() => void bulk(record => window.lawyerWorkbench.cases.archive(record.id), '已归档')}><Archive size={15} /> 归档</button>
       <button type="button" className="secondary-button" disabled={bulkBusy} onClick={() => void bulk(record => window.lawyerWorkbench.cases.unarchive(record.id), '已取消归档')}><ArchiveRestore size={15} /> 取消归档</button>
@@ -233,19 +274,22 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
       </label>
       <button type="button" className="secondary-button" disabled={bulkBusy} onClick={() => void bulk(record => window.lawyerWorkbench.cases.setStatus(record.id, bulkStatus), '已更新状态')}>应用状态</button>
       <button type="button" className="danger-button" disabled={bulkBusy} onClick={() => setPendingDelete(selectedRecords)}><Trash2 size={15} /> 删除</button>
-      <button type="button" className="text-button" onClick={() => setSelection(new Set())}>取消选择</button>
+      <button type="button" className="text-button" onClick={clearSelection}>取消选择</button>
     </div>}
-    {error ? <p className="form-error">{error}</p> : loading ? <p className="table-message">正在加载案件表格...</p> : sortedItems.length === 0 ? <p className="subtle-empty">没有符合条件的案件。</p> : <>
+    {error ? <p className="form-error">{error}</p> : loading ? <>
+      <LoadingAnnouncement message="正在加载案件表格" />
+      {showSkeleton && <div className="case-table-wrap case-table-skeleton"><SkeletonList rows={6} variant="table" /></div>}
+    </> : sortedItems.length === 0 ? <p className="subtle-empty">没有符合条件的案件。</p> : <>
       <div className="case-table-wrap"><table className="case-table" data-density={density} style={{ minWidth: COLUMN_ORDER.reduce((sum, field) => sum + widths[field], 0) }}>
         <thead><tr>
-          <th className="select-column" style={{ width: 40 }}><input type="checkbox" aria-label="选择本页全部案件" checked={selection.size === sortedItems.length && sortedItems.length > 0} onChange={toggleAll} /></th>
+          <th className="select-column" style={{ width: 40 }}><input ref={selectAllRef} type="checkbox" aria-label="选择本页全部案件" checked={allSelected} onChange={toggleAll} /></th>
           {COLUMN_ORDER.map((field) => <th key={field} style={{ width: widths[field] }} aria-sort={sortState(field) ?? undefined}>
             <span className="th-label"><button type="button" className="th-sort" onClick={() => toggleSort(field)}>{COLUMN_LABELS[field]}</button></span>
             <span className="column-resize-handle" role="separator" aria-orientation="vertical" aria-label={'调整' + COLUMN_LABELS[field] + '列宽'} onPointerDown={startResize(field)} />
           </th>)}
         </tr></thead>
         <tbody>{sortedItems.map((record) => <tr key={record.id} className={record.id === selectedId ? 'selected-row' : undefined} onClick={() => onSelect(record)}>
-          <td onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={'选择案件：' + record.caseName} checked={selection.has(record.id)} onChange={() => toggleRow(record.id)} /></td>
+          <td onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={'选择案件：' + record.caseName} checked={selection.has(record.id)} onClick={(event) => { event.stopPropagation(); toggleRow(record.id, event.shiftKey); }} onChange={() => undefined} /></td>
           <td title={record.caseName}><strong>{record.caseName}</strong></td>
           <td title={record.caseNumber ?? undefined}>{record.caseNumber ?? '—'}</td>
           <td>{record.caseType}</td>
@@ -257,8 +301,8 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
         </tr>)}</tbody>
       </table></div>
       <div className="pagination"><span>共 {result.total} 项，第 {page}/{pages} 页</span><div>
-        <button type="button" className="icon-button" title="上一页" aria-label="上一页" disabled={page <= 1} onClick={() => setRequest((current) => ({ ...current, offset: Math.max(0, current.offset - current.limit) }))}>‹</button>
-        <button type="button" className="icon-button" title="下一页" aria-label="下一页" disabled={page >= pages} onClick={() => setRequest((current) => ({ ...current, offset: current.offset + current.limit }))}>›</button>
+        <IconTooltipButton className="icon-button" label="上一页" disabled={page <= 1} onClick={() => setRequest((current) => ({ ...current, offset: Math.max(0, current.offset - current.limit) }))}>‹</IconTooltipButton>
+        <IconTooltipButton className="icon-button" label="下一页" disabled={page >= pages} onClick={() => setRequest((current) => ({ ...current, offset: current.offset + current.limit }))}>›</IconTooltipButton>
       </div></div>
     </>}
     <DangerousActionConfirmation open={Boolean(pendingDelete?.length)} title="删除案件" objectName={pendingDelete?.length === 1 ? pendingDelete[0].caseName : `${pendingDelete?.length ?? 0} 件案件`}
@@ -272,7 +316,7 @@ export function CaseTable({ selectedId, onSelect, onCreate }: CaseTableProps): R
           try { await window.lawyerWorkbench.cases.remove(record.id); } catch { failed.push(record.caseName); }
         }
         await window.lawyerWorkbench.cases.list(request).then(setResult).catch(() => undefined);
-        setSelection(new Set());
+        clearSelection();
         if (failed.length === targets.length) throw new Error(`删除失败 ${failed.length} 件：${failed.join('、')}。`);
         showFeedback(failed.length
           ? { kind: 'warning', message: `已删除 ${targets.length - failed.length} 件，失败 ${failed.length} 件：${failed.join('、')}。` }

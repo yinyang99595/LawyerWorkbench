@@ -8,7 +8,8 @@ import {
   useRef,
   useState
 } from 'react';
-import { Copy, Send, Sparkles, Square, X } from 'lucide-react';
+import { ArrowDown, Check, Copy, Send, Sparkles, Square, X } from 'lucide-react';
+import { IconTooltipButton } from '../components/icon-tooltip';
 import {
   ASSISTANT_DISCLAIMER,
   type AssistantHistory,
@@ -18,14 +19,24 @@ import {
   type AssistantScope,
   type AssistantSource
 } from '../../shared/assistant';
-import type { DeepSeekModel } from '../../shared/ai';
 import { SEARCH_SOURCE_LABELS } from '../../shared/search';
 import { CustomSelect } from '../components/custom-select';
+import { scrollBehavior } from '../components/motion';
+import { CitationTrigger, type CitationCardData } from '../components/citation-card';
 
 const MIN_WIDTH = 360;
 const MAX_WIDTH = 720;
 const STORAGE_KEY = 'plw-assistant-drawer-width';
 const DEFAULT_WIDTH = 440;
+const FOLLOW_BOTTOM_THRESHOLD = 32;
+const COPY_FEEDBACK_MS = 1800;
+
+export type AssistantRunPhase = 'idle' | 'generating' | 'completed' | 'failed' | 'stopped';
+
+export interface AssistantRunStatus {
+  phase: AssistantRunPhase;
+  requestId?: string;
+}
 
 interface AssistantDrawerProps {
   open: boolean;
@@ -37,6 +48,7 @@ interface AssistantDrawerProps {
   readerOpen?: boolean;
   onOpenSettings(): void;
   onOpenRules?(): void;
+  onStatusChange?(status: AssistantRunStatus): void;
 }
 
 interface StreamingState {
@@ -108,7 +120,7 @@ function sourceTitle(source: AssistantSource): string {
 
 function formatCopyText(message: AssistantMessageView): string {
   const lines: string[] = [];
-  lines.push(message.mode === 'local' ? '本地查询结果 · 未调用 DeepSeek' : ASSISTANT_DISCLAIMER);
+  lines.push(message.mode === 'local' ? '本地查询结果 · 未调用 AI 服务' : ASSISTANT_DISCLAIMER);
   lines.push('');
   lines.push(message.content);
   if (message.sources.length > 0) {
@@ -141,7 +153,8 @@ export function AssistantDrawer({
   returnTick,
   readerOpen = false,
   onOpenSettings,
-  onOpenRules
+  onOpenRules,
+  onStatusChange
 }: AssistantDrawerProps): ReactElement | null {
   const [scope, setScope] = useState<AssistantScope>(() => currentCase ? 'case' : 'workspace');
   const manualScopeRef = useRef(false);
@@ -173,9 +186,13 @@ export function AssistantDrawer({
   const [stopped, setStopped] = useState<string>();
   const [streaming, setStreaming] = useState<StreamingState>();
   const [pendingUserQuery, setPendingUserQuery] = useState<string>();
-  const [copiedId, setCopiedId] = useState<string>();
+  const [copiedIds, setCopiedIds] = useState<Set<string>>(() => new Set());
   const [returnMessageId, setReturnMessageId] = useState<string>();
   const [returnVisible, setReturnVisible] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [hasNewContent, setHasNewContent] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
+  const [citationResetKey, setCitationResetKey] = useState(0);
 
   const drawerRef = useRef<HTMLElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
@@ -186,6 +203,47 @@ export function AssistantDrawer({
   const streamBufferRef = useRef<{ stage: string; text: string } | null>(null);
   const optionsSeq = useRef(0);
   const historySeq = useRef(0);
+  const providerLabelRef = useRef('AI 服务');
+  providerLabelRef.current = options?.providerLabel ?? 'AI 服务';
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
+  const followingRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const scrollFrameRef = useRef<number | undefined>(undefined);
+  const copyTimersRef = useRef<Map<string, number>>(new Map());
+
+  const reportStatus = useCallback((status: AssistantRunStatus) => {
+    onStatusChangeRef.current?.(status);
+  }, []);
+
+  const clearCopyTimer = useCallback((id: string) => {
+    const timer = copyTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      copyTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const clearCopyState = useCallback(() => {
+    for (const timer of copyTimersRef.current.values()) window.clearTimeout(timer);
+    copyTimersRef.current.clear();
+    setCopiedIds(new Set());
+  }, []);
+
+  const clearCopied = useCallback((id: string) => {
+    clearCopyTimer(id);
+    setCopiedIds((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+  }, [clearCopyTimer]);
+
+  useEffect(() => () => {
+    for (const timer of copyTimersRef.current.values()) window.clearTimeout(timer);
+    copyTimersRef.current.clear();
+  }, []);
 
   // 打开抽屉时默认落到当前案件；打开期间因点击来源而切换案件时，不擅自重置用户正在使用的全工作台作用域。
   useEffect(() => {
@@ -241,6 +299,7 @@ export function AssistantDrawer({
       if (seq !== historySeq.current) return;
       setMessages(history.messages);
       setReturnVisible(false);
+      setCitationResetKey((value) => value + 1);
     }).catch((reason) => {
       if (seq !== historySeq.current) return;
       setHistoryError(readMessage(reason, '历史对话读取失败，仍可继续提问。'));
@@ -255,12 +314,58 @@ export function AssistantDrawer({
     textareaRef.current?.focus();
   }, [open, busy, effectiveScope, currentCase?.id]);
 
+  const scheduleScrollToBottom = useCallback(() => {
+    if (scrollFrameRef.current !== undefined) return;
+    scrollFrameRef.current = window.requestAnimationFrame(() => {
+      scrollFrameRef.current = undefined;
+      const container = messagesRef.current;
+      if (!container) return;
+      programmaticScrollRef.current = true;
+      container.scrollTop = container.scrollHeight;
+      window.requestAnimationFrame(() => { programmaticScrollRef.current = false; });
+    });
+  }, []);
+
+  useEffect(() => () => {
+    if (scrollFrameRef.current !== undefined) window.cancelAnimationFrame(scrollFrameRef.current);
+  }, []);
+
   const scrollToMessage = useCallback((messageId: string | undefined) => {
     if (!messageId) return;
     const root = drawerRef.current;
     if (!root) return;
     const target = Array.from(root.querySelectorAll<HTMLElement>('[data-assistant-message-id]')).find((item) => item.dataset.assistantMessageId === messageId);
-    target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    target?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() });
+  }, []);
+
+  const onMessagesScroll = useCallback(() => {
+    const container = messagesRef.current;
+    if (!container) return;
+    // 程序滚动（自动跟随/点击查看末尾）不能把用户主动上滚后的 follow 状态误设回 true。
+    if (programmaticScrollRef.current) {
+      programmaticScrollRef.current = false;
+      return;
+    }
+    const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const nearBottom = distanceToBottom <= FOLLOW_BOTTOM_THRESHOLD;
+    followingRef.current = nearBottom;
+    setFollowing(nearBottom);
+    if (nearBottom) setHasNewContent(false);
+    else if (scrollFrameRef.current !== undefined) {
+      window.cancelAnimationFrame(scrollFrameRef.current);
+      scrollFrameRef.current = undefined;
+    }
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    followingRef.current = true;
+    setFollowing(true);
+    setHasNewContent(false);
+    const container = messagesRef.current;
+    if (!container) return;
+    programmaticScrollRef.current = true;
+    container.scrollTop = container.scrollHeight;
+    window.requestAnimationFrame(() => { programmaticScrollRef.current = false; });
   }, []);
 
   const returnToAnswer = useCallback(() => {
@@ -277,11 +382,23 @@ export function AssistantDrawer({
     window.setTimeout(() => scrollToMessage(targetId), 0);
   }, [returnTick, returnMessageId, messages, scrollToMessage]);
 
+  // 每次打开抽屉恢复“跟随底部”，避免收起前的滚动状态影响重新打开后的定位。
   useEffect(() => {
-    const container = messagesRef.current;
-    if (!open || !container) return;
-    container.scrollTop = container.scrollHeight;
-  }, [open, messages, pendingUserQuery, streaming?.text, streaming?.stage]);
+    if (!open) return;
+    followingRef.current = true;
+    setFollowing(true);
+    setHasNewContent(false);
+  }, [open]);
+
+  // 只有仍处于跟随状态才合并到 requestAnimationFrame 自动滚底；用户上滚后仅提示有新内容。
+  useEffect(() => {
+    if (!open) return;
+    if (followingRef.current) {
+      scheduleScrollToBottom();
+      return;
+    }
+    setHasNewContent(true);
+  }, [open, messages, pendingUserQuery, streaming?.text, streaming?.stage, scheduleScrollToBottom]);
 
   // 流式事件只影响当前抽屉与当前请求，完成/取消/失败时同步收起状态。
   useEffect(() => {
@@ -290,14 +407,15 @@ export function AssistantDrawer({
       if (event.requestId !== activeRequestIdRef.current) return;
       if (event.type === 'status') {
         // 主进程可能先发流式事件、后返回 started；先缓冲，收到 started 后再一起呈现。
-        const buffer = streamBufferRef.current ?? { stage: '正在连接 DeepSeek…', text: '' };
+        const buffer = streamBufferRef.current ?? { stage: `正在连接 ${providerLabelRef.current}…`, text: '' };
         buffer.stage = event.message;
         streamBufferRef.current = buffer;
         setStreaming((current) => current ? { ...current, stage: event.message } : current);
+        setAnnouncement(event.message || '正在生成…');
         return;
       }
       if (event.type === 'delta') {
-        const buffer = streamBufferRef.current ?? { stage: '正在连接 DeepSeek…', text: '' };
+        const buffer = streamBufferRef.current ?? { stage: `正在连接 ${providerLabelRef.current}…`, text: '' };
         buffer.text += event.text;
         streamBufferRef.current = buffer;
         setStreaming((current) => current ? { ...current, text: current.text + event.text } : current);
@@ -323,9 +441,13 @@ export function AssistantDrawer({
           setQuery('');
           setError(undefined);
           setStopped(undefined);
+          setAnnouncement('AI 回答已生成。');
+          reportStatus({ phase: 'completed', requestId });
         } else {
           setError(undefined);
           setStopped('已停止生成，问题、模型与材料选择已保留。');
+          setAnnouncement('已停止生成。');
+          reportStatus({ phase: 'stopped', requestId });
         }
         return;
       }
@@ -346,9 +468,11 @@ export function AssistantDrawer({
         setStopping(false);
         setStopped(undefined);
         setError(`${event.message} 当前问题、模型与材料选择已保留。`);
+        setAnnouncement('AI 回答生成失败。');
+        reportStatus({ phase: 'failed', requestId });
       }
     });
-  }, []);
+  }, [reportStatus]);
 
   // 调整抽屉宽度：支持鼠标/触控拖动与键盘方向键。
   useEffect(() => {
@@ -401,6 +525,8 @@ export function AssistantDrawer({
     setHistoryError(undefined);
     setReturnVisible(false);
     setReturnMessageId(undefined);
+    clearCopyState();
+    setHasNewContent(false);
   };
 
   const changeModel = (next: string) => {
@@ -442,6 +568,8 @@ export function AssistantDrawer({
     setCanStop(false);
     setError(undefined);
     setStopped(undefined);
+    setAnnouncement('正在生成…');
+    reportStatus({ phase: 'generating', requestId });
     try {
       const result = await window.lawyerWorkbench.assistant.send({
         scope: input.scope,
@@ -452,6 +580,8 @@ export function AssistantDrawer({
         selectedEvidenceIds: input.selectedEvidenceIds,
         requestId
       });
+      // 旧请求的迟到结果不能覆盖新请求的状态。
+      if (activeRequestIdRef.current !== requestId) return;
       setPreparingMessage(undefined);
       if (result.kind === 'error') {
         activeRequestIdRef.current = undefined;
@@ -462,7 +592,10 @@ export function AssistantDrawer({
         setStreaming(undefined);
         busyRef.current = false;
         setBusy(false);
+        setStopping(false);
         setError(`${result.message} 当前问题、模型与材料选择已保留。`);
+        setAnnouncement('AI 回答生成失败。');
+        reportStatus({ phase: 'failed', requestId });
         return;
       }
       if (result.kind === 'completed') {
@@ -472,9 +605,12 @@ export function AssistantDrawer({
         setCanStop(false);
         busyRef.current = false;
         setBusy(false);
+        setStopping(false);
         setMessages((current) => [...current, makeTempUserMessage(input.query, requestId, result.message), result.message]);
         setQuery('');
         setStopped(undefined);
+        setAnnouncement('AI 回答已生成。');
+        reportStatus({ phase: 'completed', requestId });
         return;
       }
       // kind === 'started'：若流式事件已经完成，就不再切换按钮；否则补齐缓冲的流式内容。
@@ -482,10 +618,11 @@ export function AssistantDrawer({
         const buffered = streamBufferRef.current as { stage: string; text: string } | null;
         streamBufferRef.current = null;
         setPendingUserQuery(input.query);
-        setStreaming({ requestId, stage: buffered?.stage ?? '正在连接 DeepSeek…', text: buffered?.text ?? '' });
+        setStreaming({ requestId, stage: buffered?.stage ?? `正在连接 ${providerLabelRef.current}…`, text: buffered?.text ?? '' });
         setCanStop(true);
       }
     } catch (reason) {
+      if (activeRequestIdRef.current !== requestId) return;
       activeRequestIdRef.current = undefined;
       pendingUserQueryRef.current = undefined;
       streamBufferRef.current = null;
@@ -497,6 +634,8 @@ export function AssistantDrawer({
       setBusy(false);
       setStopping(false);
       setError(`${readMessage(reason, '发送失败，请稍后重试。')} 当前问题、模型与材料选择已保留。`);
+      setAnnouncement('AI 回答生成失败。');
+      reportStatus({ phase: 'failed', requestId });
     }
   };
 
@@ -509,7 +648,7 @@ export function AssistantDrawer({
       scope: effectiveScope,
       caseId: effectiveScope === 'case' ? currentCase?.id ?? null : null,
       query: trimmed,
-      model: model as DeepSeekModel,
+      model,
       selectedDocumentIds: effectiveScope === 'case' ? selectedDocuments : [],
       selectedEvidenceIds: effectiveScope === 'case' ? selectedEvidence : []
     };
@@ -517,6 +656,7 @@ export function AssistantDrawer({
     setBusy(true);
     setError(undefined);
     setStopped(undefined);
+    setAnnouncement('正在生成…');
     setPreparingMessage('正在整理本地来源…');
     await startRequest(input);
   };
@@ -529,6 +669,7 @@ export function AssistantDrawer({
     try {
       const summary = await window.lawyerWorkbench.assistant.rebuildIndex();
       setIndexNotice(`本地索引已重建：${summary.chunkCount} 个片段，失败 ${summary.failed} 项。`);
+      setCitationResetKey((value) => value + 1);
     } catch (reason) {
       setError(readMessage(reason, '重建本地索引失败，请稍后重试。'));
     } finally {
@@ -536,14 +677,37 @@ export function AssistantDrawer({
     }
   };
 
+  const markCopied = (id: string) => {
+    setCopiedIds((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      return next;
+    });
+    clearCopyTimer(id);
+    const timer = window.setTimeout(() => {
+      copyTimersRef.current.delete(id);
+      setCopiedIds((current) => {
+        if (!current.has(id)) return current;
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }, COPY_FEEDBACK_MS);
+    copyTimersRef.current.set(id, timer);
+  };
+
   const copyMessage = async (message: AssistantMessageView) => {
     const text = formatCopyText(message);
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
       else fallbackCopy(text);
-      setCopiedId(message.id);
+      markCopied(message.id);
     } catch {
-      try { fallbackCopy(text); setCopiedId(message.id); } catch { setError('复制失败，请手动选择回答文本复制。'); }
+      try { fallbackCopy(text); markCopied(message.id); } catch {
+        clearCopied(message.id);
+        setError('复制失败，请手动选择回答文本复制。');
+      }
     }
   };
 
@@ -603,7 +767,7 @@ export function AssistantDrawer({
       </div>
       <div className="assistant-header-actions">
         {returnVisible && !readerOpen && lastMessageId && <button type="button" className="secondary-button assistant-return-button" onClick={returnToAnswer}>返回刚才的回答</button>}
-        <button type="button" className="icon-button" title="关闭 AI 小助理" aria-label="关闭 AI 小助理" onClick={onClose}><X size={18} /></button>
+        <IconTooltipButton className="icon-button" label="关闭 AI 小助理" onClick={onClose}><X size={18} /></IconTooltipButton>
       </div>
     </header>
 
@@ -624,7 +788,7 @@ export function AssistantDrawer({
           />
         </label>
         {options && !options.configured && <span className="assistant-config-warning" role="status">
-          DeepSeek 尚未配置：本地查日程/待办可直接使用，AI 问答请先配置。
+          {options.providerLabel} 尚未配置：本地查日程/待办可直接使用，AI 问答请先配置。
           <button type="button" className="text-button" onClick={onOpenSettings}>去设置</button>
         </span>}
       </div>
@@ -637,7 +801,7 @@ export function AssistantDrawer({
         </button>
         {indexNotice && <small role="status">{indexNotice}</small>}
       </div>
-      {loadingOptions && <p className="assistant-hint" role="status">正在检查 DeepSeek 配置与本案材料…</p>}
+      {loadingOptions && <p className="assistant-hint" role="status">正在检查 {options?.providerLabel ?? 'AI 服务'} 配置与本案材料…</p>}
       {optionsError && <p className="form-error" role="alert">{optionsError}</p>}
       {options && effectiveScope === 'case' && currentCase && <details className="assistant-material-picker">
         <summary>指定引用材料{selectedCount > 0 ? `（已选 ${selectedCount} 项）` : '（可选）'}</summary>
@@ -659,7 +823,9 @@ export function AssistantDrawer({
       </details>}
     </div>
 
-    <div className="assistant-messages" ref={messagesRef} aria-live="polite">
+    <p className="sr-only" role="status">{announcement}</p>
+    <div className="assistant-messages-wrap">
+      <div className="assistant-messages" ref={messagesRef} onScroll={onMessagesScroll} data-following={following ? 'true' : 'false'}>
       {loadingHistory && <p className="table-message" role="status">正在读取历史对话…</p>}
       {historyError && <p className="form-error" role="alert">{historyError}</p>}
       {!loadingHistory && messages.length === 0 && !pendingUserQuery && !streaming && <div className="assistant-empty">
@@ -667,7 +833,7 @@ export function AssistantDrawer({
         <div className="assistant-suggestions">
           {suggestions.map((suggestion) => <button key={suggestion} type="button" className="secondary-button" disabled={busy} onClick={() => { setQuery(suggestion); textareaRef.current?.focus(); }}>{suggestion}</button>)}
         </div>
-        <small>本地查日程/待办不会调用 DeepSeek；需要 AI 分析时，会把本地检出的来源直接发给 DeepSeek 生成可核对草稿。</small>
+        <small>本地查日程/待办不会调用 AI 服务；需要 AI 分析时，会把本地检出的来源直接发给 {options?.providerLabel ?? '当前生效厂商'} 生成可核对草稿。</small>
       </div>}
       {messages.map((message) => message.role === 'user'
         ? <div key={message.id} className="assistant-message assistant-message-user" data-assistant-message-id={message.id}>
@@ -677,25 +843,30 @@ export function AssistantDrawer({
         : <AssistantMessageCard
           key={message.id}
           message={message}
-          copied={copiedId === message.id}
+          copied={copiedIds.has(message.id)}
           onCopy={() => void copyMessage(message)}
           onOpenSource={openSource}
+          citationResetKey={citationResetKey}
         />)}
       {pendingUserQuery && <div className="assistant-message assistant-message-user" data-assistant-message-id={`pending-user-${activeRequestIdRef.current ?? ''}`}>
         <span className="assistant-role">你</span>
         <p>{pendingUserQuery}</p>
       </div>}
-      {streaming && <div className="assistant-message assistant-message-assistant assistant-streaming" role="status" aria-live="polite">
+      {streaming && <div className="assistant-message assistant-message-assistant assistant-streaming">
         <div className="assistant-draft-banner"><strong>{ASSISTANT_DISCLAIMER}</strong><span>正在生成草稿，不会自动写回案件。</span></div>
         <p className="assistant-stream-stage">{streaming.stage}</p>
-        <pre className="assistant-stream-text">{streaming.text || '正在等待 DeepSeek 返回内容…'}</pre>
+        <pre className="assistant-stream-text">{streaming.text || `正在等待 ${options?.providerLabel ?? 'AI 服务'} 返回内容…`}</pre>
       </div>}
+      </div>
+      {hasNewContent && <button type="button" className="assistant-jump-latest" onClick={jumpToLatest}>
+        <ArrowDown size={14} aria-hidden="true" /> {streaming ? '生成中 · 有新内容 ↓' : '查看末尾 ↓'}
+      </button>}
     </div>
 
     <footer className="assistant-composer">
-      {preparingMessage && <p className="operation-feedback" role="status">{preparingMessage}</p>}
+      {preparingMessage && <p className="operation-feedback">{preparingMessage}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      {stopped && <p className="operation-feedback" role="status">{stopped}</p>}
+      {stopped && <p className="operation-feedback">{stopped}</p>}
       <div className="assistant-input-wrap">
         <textarea
           ref={textareaRef}
@@ -717,22 +888,34 @@ export function AssistantDrawer({
     </aside>;
 }
 
+function assistantSourceCard(source: AssistantSource): CitationCardData {
+  return {
+    typeLabel: SEARCH_SOURCE_LABELS[source.sourceType] ?? source.sourceType,
+    title: source.title,
+    caseName: source.caseName,
+    locator: source.locator,
+    excerpt: source.excerpt
+  };
+}
+
 function AssistantMessageCard({
   message,
   copied,
   onCopy,
-  onOpenSource
+  onOpenSource,
+  citationResetKey
 }: {
   message: AssistantMessageView;
   copied: boolean;
   onCopy(): void;
   onOpenSource(source: AssistantSource, messageId: string): void;
+  citationResetKey: number;
 }): ReactElement {
   const sourceByNumber = new Map(message.sources.map((source) => [source.number, source]));
   const parts = message.content.split(/(\[S\d+\])/g);
   const emptyStopped = message.status === 'stopped' && !message.content.trim();
   const label = message.mode === 'local'
-    ? '本地查询结果 · 未调用 DeepSeek'
+    ? '本地查询结果 · 未调用 AI 服务'
     : message.status === 'stopped'
       ? `${ASSISTANT_DISCLAIMER}（已停止，以下为部分草稿）`
       : message.status === 'error'
@@ -752,18 +935,18 @@ function AssistantMessageCard({
           const number = Number(match[1]);
           const source = sourceByNumber.get(number);
           if (!source) return <span key={`missing-${index}`} className="assistant-unverified">[S{number} · 待核实]</span>;
-          return <button
+          return <CitationTrigger
             key={`cite-${number}-${index}`}
-            type="button"
+            card={assistantSourceCard(source)}
             className="assistant-citation-chip"
-            title={`点回原文核对：${sourceTitle(source)}`}
-            onClick={() => onOpenSource(source, message.id)}
-          >[S{number}]</button>;
+            resetKey={`${citationResetKey}-${message.id}-${source.key}-${number}`}
+            onActivate={() => onOpenSource(source, message.id)}
+          >[S{number}]</CitationTrigger>;
         })}</p>}
     </div>
-    {message.status === 'stopped' && !emptyStopped && <p className="assistant-hint" role="status">已停止生成，以上为保留的部分草稿。</p>}
+    {message.status === 'stopped' && !emptyStopped && <p className="assistant-hint">已停止生成，以上为保留的部分草稿。</p>}
     <div className="assistant-message-actions">
-      <button type="button" className="text-button" onClick={onCopy}><Copy size={14} aria-hidden="true" /> {copied ? '已复制' : '复制回答'}</button>
+      <button type="button" className="text-button" onClick={onCopy}>{copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />} {copied ? '已复制' : '复制回答'}</button>
       {message.mode === 'local' && <small>未调用 AI，未产生费用</small>}
     </div>
     {message.sources.length > 0 && <details className="assistant-source-list">

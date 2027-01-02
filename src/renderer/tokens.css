@@ -35,6 +35,9 @@
   --raw-ok-50: #e9f5ee;
   --raw-ok-300: #b5d8c4;
   --raw-ok-600: #1f7a4d;
+  --raw-menu-glass-bg: rgba(255, 255, 255, 0.9);
+  --raw-menu-glass-border: rgba(185, 207, 199, 0.9);
+  --raw-menu-glass-highlight: rgba(255, 255, 255, 0.85);
   --raw-warn-50: #fbf3e2;
   --raw-warn-300: #e3c894;
   --raw-warn-700: #96610a;
@@ -482,6 +485,141 @@
   --ai-rules-weight-strong: 600;
   --ai-rules-feedback-leading: 1.5;
 
+  /* 组件角色 · 多厂商 AI 接入面板补充 */
+  --ai-setup-status-group-gap: 6px;
+  --ai-setup-scope-radius: var(--r-sm);
+  --ai-setup-scope-border: var(--border);
+  --ai-setup-scope-bg: var(--surface-2);
+  --ai-setup-scope-padding: 9px 11px;
+  --ai-setup-scope-gap: 3px;
+  --ai-setup-provider-width: 100%;
+  --ai-setup-action-min-width: 124px;
+  --ai-setup-docs-gap: 3px;
+  --ai-setup-docs-ink: var(--muted);
+  --ai-setup-docs-strong-ink: var(--ink-2);
+
+  /* 组件角色 · 侧栏导航图标语义动效 */
+  --nav-icon-size: 18px;
+  --dur-nav-icon: 240ms;
+  --dur-nav-users: 240ms;
+  --dur-nav-file: 240ms;
+  --dur-nav-calendar: 240ms;
+  --dur-nav-settings: 280ms;
+  --dur-nav-folder: 300ms;
+  --dur-nav-briefcase: 420ms;
+  --ease-nav-icon: cubic-bezier(0.3, 0, 0.2, 1);
+  --nav-grid-offset: 2px;
+  --nav-grid-scale: 0.9;
+  --nav-grid-delay-1: 0ms;
+  --nav-grid-delay-2: 16ms;
+  --nav-grid-delay-3: 32ms;
+  --nav-grid-delay-4: 48ms;
+  --nav-briefcase-angle: 24deg;
+  --nav-briefcase-origin-x: 12px;
+  --nav-briefcase-origin-y: 11px;
+  --nav-users-offset: 2px;
+  --nav-users-angle: 2deg;
+  --nav-file-lift: 2.5px;
+  --nav-file-fold-angle: 12deg;
+  --nav-file-fold-origin-x: 14px;
+  --nav-file-fold-origin-y: 2px;
+  --nav-folder-lift: 2px;
+  --nav-folder-angle: 12deg;
+  --nav-folder-origin-x: 2px;
+  --nav-folder-origin-y: 20px;
+  --nav-calendar-lift: 2px;
+  --nav-calendar-scale: 0.84;
+  --nav-calendar-angle: -6deg;
+  --nav-settings-angle: 40deg;
+  --nav-icon-origin-center: 12px 12px;
+
+  /* 组件角色 · 微交互（按钮 / 任务退场 / 页签 / 浮层） */
+  --press-scale: 0.985;
+  --press-scale-icon: 0.94;
+  --dur-task-leave: 180ms;
+  --task-leave-offset: 2px;
+  --task-leave-end-scale: 0.99;
+  --dur-tab-indicator: 160ms;
+  --dur-overlay-in: 160ms;
+  --overlay-enter-offset: 3px;
+
+  /* 组件角色 · 第 1 批微交互（搜索更新 / 批量栏 / AI 后台状态） */
+  --dur-search-fade: 120ms;
+  --search-enter-offset: 2px;
+  --dur-bulk-in: 160ms;
+  --bulk-enter-offset: 4px;
+  --bulk-action-min-width: 96px;
+  --bulk-count-min-width: 76px;
+  --bulk-busy-min-width: 104px;
+  --assistant-status-dot-size: 6px;
+  --assistant-jump-bottom: 10px;
+  --assistant-jump-max-width: 220px;
+  --assistant-notice-top: 68px;
+  --assistant-notice-right: 20px;
+  --assistant-notice-padding-y: 7px;
+  --assistant-notice-padding-x: 11px;
+  --assistant-notice-inline-padding: 24px;
+  --assistant-notice-gap: 6px;
+  --assistant-notice-min-height: 30px;
+  --undo-toast-width: 520px;
+  --undo-toast-gap: 10px;
+  --undo-toast-row-gap: 4px;
+  --undo-toast-detail-size: var(--fs-xs);
+
+  /* 组件角色 · 克制版雾面玻璃（仅 5 类瞬态菜单；默认/降级为实色 --surface） */
+  --menu-glass-solid-bg: var(--surface);
+  --menu-glass-bg: var(--raw-menu-glass-bg);
+  --menu-glass-border: var(--raw-menu-glass-border);
+  --menu-glass-highlight: var(--raw-menu-glass-highlight);
+  --menu-glass-blur: 12px;
+  --menu-glass-saturate: 1.08;
+  --menu-glass-shadow: var(--shadow-2), inset 0 0 0 1px var(--menu-glass-highlight);
+
+  /* 组件角色 · 引用核对卡（只读浮层，不使用背景模糊） */
+  --citation-card-width: 320px;
+  --citation-card-max-height: 220px;
+  --citation-card-gap: 8px;
+  --citation-card-margin: 8px;
+  --citation-card-padding: 10px 11px;
+  --citation-card-radius: var(--r-md);
+  --citation-card-bg: var(--surface);
+  --citation-card-border: var(--border-strong);
+  --citation-card-shadow: var(--shadow-2);
+  --citation-card-z: var(--z-popover);
+  --citation-card-type-bg: var(--surface-2);
+  --citation-card-type-border: var(--border);
+  --citation-card-type-ink: var(--muted);
+  --citation-card-title-ink: var(--ink);
+  --citation-card-meta-ink: var(--muted);
+  --citation-card-excerpt-ink: var(--ink-2);
+  --citation-card-foot-ink: var(--faint);
+  --citation-card-heading-gap: 6px;
+  --citation-card-gap-inner: 5px;
+  --citation-card-excerpt-lines: 2;
+  --citation-card-excerpt-leading: 1.55;
+  --citation-card-foot-size: var(--fs-xs);
+  --citation-card-type-size: var(--fs-xs);
+
+  /* 组件角色 · 第 2 批 H 项：AI 抽屉轻入 / 主题图标轻切换 / 图标按钮延迟提示 */
+  --dur-assistant-in: 200ms;
+  --assistant-enter-offset: 12px;
+  --dur-theme-icon: 180ms;
+  --theme-icon-from-scale: 0.88;
+  --theme-icon-from-opacity: 0.35;
+  --tooltip-z: var(--z-popover);
+  --tooltip-bg: var(--ink);
+  --tooltip-ink: var(--surface);
+  --tooltip-border: var(--ink);
+  --tooltip-shadow: var(--shadow-1);
+  --tooltip-radius: var(--r-sm);
+  --tooltip-padding: 5px 8px;
+  --tooltip-gap: 6px;
+  --tooltip-margin: 8px;
+  --tooltip-max-width: 240px;
+  --tooltip-font: var(--fs-xs);
+  --tooltip-enter-offset: 2px;
+  --dur-tooltip-in: 120ms;
+
   color: var(--ink);
   background: var(--bg);
   font-family: var(--font-ui);
@@ -535,6 +673,9 @@
   --raw-d-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.28);
   --raw-d-shadow-2: 0 8px 28px rgba(0, 0, 0, 0.45);
   --raw-d-overlay: rgba(3, 8, 7, 0.62);
+  --raw-d-menu-glass-bg: rgba(20, 32, 29, 0.9);
+  --raw-d-menu-glass-border: rgba(60, 83, 74, 0.92);
+  --raw-d-menu-glass-highlight: rgba(255, 255, 255, 0.12);
 
   /* 2. 语义角色 · 深色 */
   --bg: var(--raw-d-bg);
@@ -581,6 +722,9 @@
   --shadow-1: var(--raw-d-shadow-1);
   --shadow-2: var(--raw-d-shadow-2);
   --overlay: var(--raw-d-overlay);
+  --menu-glass-bg: var(--raw-d-menu-glass-bg);
+  --menu-glass-border: var(--raw-d-menu-glass-border);
+  --menu-glass-highlight: var(--raw-d-menu-glass-highlight);
 
   color: var(--ink);
   background: var(--bg);

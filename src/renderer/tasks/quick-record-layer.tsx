@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import type { TaskRecord } from '../../shared/tasks';
 import { CasePicker } from '../components/case-picker';
 import { useFocusRestoreOnClose } from '../components/use-focus-restore';
+import { IconTooltipButton } from '../components/icon-tooltip';
 import { useModalFocusTrap } from '../components/use-modal-focus-trap';
 import { DueSuggestion } from './due-suggestion';
 import { QUICK_RECORD_DRAFT_KEY, shortCaseName } from './task-drafts';
@@ -151,7 +152,7 @@ export function QuickRecordLayer({ initialCaseId, onClose, onSaved }: QuickRecor
     <section className="quick-record-layer" role="dialog" aria-modal="true" aria-label="快捷记录任务" ref={dialogRef} tabIndex={-1}>
       <header className="quick-record-heading">
         <div><h2>快捷记录</h2><small>先记下来，归属案件可以写完再选。</small></div>
-        <button type="button" className="icon-button" title="收起快捷记录" aria-label="收起快捷记录" onClick={close}><X size={18} /></button>
+        <IconTooltipButton className="icon-button" label="收起快捷记录" onClick={close}><X size={18} /></IconTooltipButton>
       </header>
       <textarea ref={textareaRef} autoFocus aria-label="记录内容" className="quick-record-text" rows={3} maxLength={200}
         placeholder="先记下来，例如：周五前核对回单…" value={title} disabled={busy}

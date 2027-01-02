@@ -7,6 +7,7 @@ import { LoadingAnnouncement, SkeletonList, useDelayedLoading } from '../compone
 import { CustomSelect } from '../components/custom-select';
 import { hearingLabel } from './date-labels';
 import { StatusBadge } from './status-badge';
+import { IconTooltipButton } from '../components/icon-tooltip';
 
 interface CaseRailProps {
   selectedId?: string;
@@ -155,8 +156,8 @@ export function CaseRail({ selectedId, onSelect, onCreate }: CaseRailProps): Rea
     <div className="rail-pagination">
       <span>共 {result.total} 项 · 第 {page}/{pages} 页</span>
       <div>
-        <button type="button" className="icon-button" title="上一页" aria-label="上一页" disabled={page <= 1} onClick={() => setRequest((current) => ({ ...current, offset: Math.max(0, current.offset - current.limit) }))}><ChevronLeft size={16} /></button>
-        <button type="button" className="icon-button" title="下一页" aria-label="下一页" disabled={page >= pages} onClick={() => setRequest((current) => ({ ...current, offset: current.offset + current.limit }))}><ChevronRight size={16} /></button>
+        <IconTooltipButton className="icon-button" label="上一页" disabled={page <= 1} onClick={() => setRequest((current) => ({ ...current, offset: Math.max(0, current.offset - current.limit) }))}><ChevronLeft size={16} /></IconTooltipButton>
+        <IconTooltipButton className="icon-button" label="下一页" disabled={page >= pages} onClick={() => setRequest((current) => ({ ...current, offset: current.offset + current.limit }))}><ChevronRight size={16} /></IconTooltipButton>
       </div>
     </div>
   </aside>;

@@ -3,6 +3,7 @@ import { Archive, BookOpen, FileUp, RotateCcw, Trash2 } from 'lucide-react';
 import { DOCUMENT_STATUSES, DOCUMENT_TYPES, type DocumentRecord, type SelectedDocumentFile } from '../../shared/documents';
 import type { TaskRecord } from '../../shared/tasks';
 import { FileActions } from '../components/file-actions';
+import { IconTooltipButton } from '../components/icon-tooltip';
 import { FocusReadDialog } from '../components/focus-read-dialog';
 import { DangerousActionConfirmation } from '../components/dangerous-action-confirmation';
 import { AsyncActionFeedback, useAsyncAction } from '../components/use-async-action';
@@ -194,10 +195,10 @@ export function DocumentPanel({ caseId, targetId, autoOpenReaderId, onAutoReader
               <button type="button" className="text-button follow-up-trigger" aria-label={'记个跟进：' + document.title} onClick={() => { setFollowUpDoc(document); setFollowUpDone(undefined); }}>记个跟进</button>
             </span>
             <div className="row-actions">
-              {readable && <button type="button" className="icon-button" title="专注阅读" aria-label={'专注阅读：' + document.title} onClick={() => openReader(document)}><BookOpen size={16} /></button>}
+              {readable && <IconTooltipButton className="icon-button" label={'专注阅读：' + document.title} tooltip="专注阅读" onClick={() => openReader(document)}><BookOpen size={16} /></IconTooltipButton>}
               <FileActions kind="documents" id={document.id} name={document.originalFileName} feedback={showFeedback} onOpen={() => callbacks.current.onRecordOpened?.('document', document.id)} />
-              {document.archivedAt ? <button className="icon-button" title="取消归档" disabled={isWorking(archiveKey)} onClick={() => action(archiveKey, () => window.lawyerWorkbench.documents.unarchive(document.id), '文书已取消归档。', '取消归档失败，请稍后重试。')}><RotateCcw size={16} /></button> : <button className="icon-button" title="归档" disabled={isWorking(archiveKey)} onClick={() => action(archiveKey, () => window.lawyerWorkbench.documents.archive(document.id), '文书已归档。', '文书归档失败，请稍后重试。')}><Archive size={16} /></button>}
-              <button className="icon-button" title="删除文书" onClick={() => setPendingDelete(document)}><Trash2 size={16} /></button>
+              {document.archivedAt ? <IconTooltipButton className="icon-button" label="取消归档" disabled={isWorking(archiveKey)} onClick={() => action(archiveKey, () => window.lawyerWorkbench.documents.unarchive(document.id), '文书已取消归档。', '取消归档失败，请稍后重试。')}><RotateCcw size={16} /></IconTooltipButton> : <IconTooltipButton className="icon-button" label="归档" disabled={isWorking(archiveKey)} onClick={() => action(archiveKey, () => window.lawyerWorkbench.documents.archive(document.id), '文书已归档。', '文书归档失败，请稍后重试。')}><Archive size={16} /></IconTooltipButton>}
+              <IconTooltipButton className="icon-button" label="删除文书" onClick={() => setPendingDelete(document)}><Trash2 size={16} /></IconTooltipButton>
             </div>
           </div>
           {followUpDoc?.id === document.id && <FollowUpComposer key={document.id} caseId={caseId} source={{ kind: 'document', id: document.id, title: document.title }}

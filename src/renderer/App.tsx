@@ -2,20 +2,22 @@ import { ReadingDialog } from './components/reading-dialog';
 import { APPLICATION_VERSION } from '../shared/application-identity';
 import { QuickMenu } from './components/quick-menu';
 import { ThemeToggle } from './components/theme-toggle';
+import { IconTooltipButton } from './components/icon-tooltip';
 import { ThemeProvider } from './theme/theme-controller';
 import { QuickForm, type EntryType } from './components/quick-form';
 import { useShortcuts } from './components/use-shortcuts';
 import type { QuickAction, Visit } from './components/quick-actions';
 import { PageState, usePageScroll } from './components/page-state';
-import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
-import { BriefcaseBusiness, CalendarDays, FileText, FolderArchive, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
+import { Search, Settings, Sparkles } from 'lucide-react';
+import { SidebarNav, type SidebarNavItem } from './components/sidebar-nav';
 import type { CaseInput, CaseRecord } from '../shared/cases';
 import type { ClientInput, ClientRecord } from '../shared/clients';
 import type { StartupState } from '../shared/contracts';
 import type { AssistantSource } from '../shared/assistant';
 import type { DocumentRecord } from '../shared/documents';
 import { FocusReadDialog } from './components/focus-read-dialog';
-import { AssistantDrawer } from './assistant/assistant-drawer';
+import { AssistantDrawer, type AssistantRunStatus } from './assistant/assistant-drawer';
 import { type CaseDetailTab } from './cases/case-detail';
 import { CaseForm } from './cases/case-form';
 import { CaseWorkspace } from './cases/case-workspace';
@@ -25,7 +27,7 @@ import { ClientList } from './clients/client-list';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { UnsavedChangesProvider, useUnsavedChangesNavigation, useUnsavedChangesStatus } from './components/unsaved-changes-guard';
 import { CaseDashboardView } from './dashboard/case-dashboard';
-import { GlobalSearchResults } from './search/global-search-results';
+import { GlobalSearchResults, type SearchNavigationItem } from './search/global-search-results';
 import { DocumentWorkspace } from './documents/document-workspace';
 import { EvidenceWorkspace } from './evidence/evidence-workspace';
 import { SettingsPage } from './settings/settings-page';
@@ -35,15 +37,6 @@ import { recordMatchesTab } from './cases/case-memory';
 import type { TaskRecord } from '../shared/tasks';
 
 type View = 'quick' | 'dashboard' | 'cases' | 'new-case' | 'edit-case' | 'clients' | 'new-client' | 'client-detail' | 'edit-client' | 'documents' | 'evidence' | 'tasks' | 'settings' | 'search';
-
-const navigationItems = [
-  { label: '工作台', icon: LayoutDashboard, view: 'dashboard' as const },
-  { label: '案件', icon: BriefcaseBusiness, view: 'cases' as const },
-  { label: '客户', icon: Users, view: 'clients' as const },
-  { label: '文书', icon: FileText, view: 'documents' as const },
-  { label: '证据', icon: FolderArchive, view: 'evidence' as const },
-  { label: '任务与日历', icon: CalendarDays, view: 'tasks' as const }
-];
 
 export function App(): ReactElement {
   return <ThemeProvider><UnsavedChangesProvider><AppContent /></UnsavedChangesProvider></ThemeProvider>;
@@ -73,7 +66,60 @@ function AppContent(): ReactElement {
     return () => clearTimeout(timer);
   }, [recordToast]);
   const [resultQuery, setResultQuery] = useState('');
+  const [searchItems, setSearchItems] = useState<SearchNavigationItem[]>([]);
+  const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
+  const searchDebounceRef = useRef<number | undefined>(undefined);
+  const [assistantStatus, setAssistantStatus] = useState<AssistantRunStatus>({ phase: 'idle' });
+  const [assistantNoticeDismissed, setAssistantNoticeDismissed] = useState(false);
+  const activeAssistantRequestRef = useRef<string | undefined>(undefined);
   const composing = useRef(false);
+  const handleSearchItemsChange = useCallback((items: SearchNavigationItem[]) => setSearchItems(items), []);
+  const handleAssistantStatus = useCallback((status: AssistantRunStatus) => {
+    if (status.phase === 'generating') {
+      activeAssistantRequestRef.current = status.requestId;
+      setAssistantNoticeDismissed(false);
+      setAssistantStatus(status);
+      return;
+    }
+    if (status.requestId && activeAssistantRequestRef.current && status.requestId !== activeAssistantRequestRef.current) return;
+    setAssistantNoticeDismissed(false);
+    setAssistantStatus(status);
+  }, []);
+  const cancelSearchDebounce = () => {
+    if (searchDebounceRef.current !== undefined) {
+      window.clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = undefined;
+    }
+  };
+  const scheduleSearchQuery = (value: string) => {
+    cancelSearchDebounce();
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setResultQuery('');
+      setSearchActiveIndex(-1);
+      return;
+    }
+    searchDebounceRef.current = window.setTimeout(() => {
+      searchDebounceRef.current = undefined;
+      setResultQuery(trimmed);
+    }, 200);
+  };
+  useEffect(() => () => cancelSearchDebounce(), []);
+  useEffect(() => {
+    if (view !== 'search') {
+      cancelSearchDebounce();
+      setResultQuery('');
+      setSearchItems([]);
+      setSearchActiveIndex(-1);
+    }
+  }, [view]);
+  useEffect(() => { setSearchActiveIndex(-1); }, [resultQuery]);
+  useEffect(() => { setSearchActiveIndex(-1); }, [searchItems]);
+  useEffect(() => {
+    if (assistantOpen && assistantStatus.phase !== 'idle' && assistantStatus.phase !== 'generating') {
+      setAssistantStatus({ phase: 'idle' });
+    }
+  }, [assistantOpen, assistantStatus.phase]);
   const [saved, setSaved] = useState(0);
   const notifySave = () => setSaved(value => value + 1);
   useEffect(() => {
@@ -392,11 +438,19 @@ function AppContent(): ReactElement {
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (composing.current || !caseSearch.trim()) return;
+    cancelSearchDebounce();
+    const trimmed = caseSearch.trim();
     navigate(() => {
       if (view !== 'search') enter('search');
-      setResultQuery(caseSearch.trim());
+      setResultQuery(trimmed);
     });
   };
+  const activeSearchItem = view === 'search' && resultQuery === caseSearch.trim() && searchActiveIndex >= 0
+    ? searchItems[searchActiveIndex]
+    : undefined;
+  const searchSelectionStatus = activeSearchItem
+    ? `第 ${searchActiveIndex + 1}/${searchItems.length} 项 · ${activeSearchItem.type} · ${activeSearchItem.name}`
+    : undefined;
   const handleSearchEscape = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.ctrlKey && event.key === 'Enter') { event.preventDefault(); return; }
     if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) {
@@ -405,24 +459,35 @@ function AppContent(): ReactElement {
     }
     if (view !== 'search' && caseSearch.trim() && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
       event.preventDefault();
+      cancelSearchDebounce();
       event.currentTarget.form?.requestSubmit();
       return;
     }
     if (view === 'search' && resultQuery === caseSearch.trim() && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
       event.preventDefault();
-      const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('.search-result-groups button'));
-      if (!rows.length) return;
-      const index = rows.findIndex(row => row.hasAttribute('aria-current'));
-      if (event.key === 'Enter') { rows[Math.max(0, index)].click(); return; }
-      rows[index]?.removeAttribute('aria-current');
-      const next = event.key === 'ArrowDown' ? (index + 1) % rows.length : (index <= 0 ? rows.length : index) - 1;
-      rows[next].setAttribute('aria-current', 'true');
-      rows[next].scrollIntoView?.({ block: 'nearest' });
+      if (!searchItems.length) return;
+      if (event.key === 'Enter') {
+        const target = searchItems[searchActiveIndex >= 0 && searchActiveIndex < searchItems.length ? searchActiveIndex : 0];
+        if (target) document.getElementById(target.id)?.click();
+        return;
+      }
+      const next = event.key === 'ArrowDown'
+        ? (searchActiveIndex + 1) % searchItems.length
+        : (searchActiveIndex <= 0 ? searchItems.length : searchActiveIndex) - 1;
+      setSearchActiveIndex(next);
+      const item = searchItems[next];
+      if (item) document.getElementById(item.id)?.scrollIntoView?.({ block: 'nearest' });
       return;
     }
     if (event.key !== 'Escape') return;
     event.preventDefault();
-    if (caseSearch) { setCaseSearch(''); if (view === 'search') setResultQuery(''); return; }
+    if (caseSearch) {
+      cancelSearchDebounce();
+      setCaseSearch('');
+      setSearchActiveIndex(-1);
+      if (view === 'search') setResultQuery('');
+      return;
+    }
     if (view === 'search') back();
     searchInputRef.current?.blur();
   };
@@ -440,8 +505,64 @@ function AppContent(): ReactElement {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  return <ErrorBoundary><div className="application-shell"><aside className="sidebar" aria-label="主导航"><div className="brand"><ShieldCheck size={22} aria-hidden="true" /><span>律师工作台</span></div><nav>{navigationItems.map(({ label, icon: Icon, view: itemView }) => <button className={itemView === view || (itemView === 'cases' && ['new-case', 'edit-case'].includes(view)) || (itemView === 'clients' && ['new-client', 'client-detail', 'edit-client'].includes(view)) ? 'nav-item active' : 'nav-item'} type="button" key={label} disabled={!itemView} onClick={() => itemView && switchModule(itemView)}><Icon size={18} aria-hidden="true" /><span>{label}</span></button>)}</nav><div className="sidebar-footer"><button className={view === 'settings' ? 'nav-item active' : 'nav-item'} type="button" title="设置" onClick={() => switchModule('settings')}><Settings size={18} aria-hidden="true" /><span>设置</span></button></div></aside>
-    <section className="workspace"><header className="topbar"><form className="global-search" onSubmit={submitSearch}><Search size={18} aria-hidden="true" /><input ref={searchInputRef} maxLength={200} autoComplete="off" aria-label="全局搜索案件、客户、文书、证据、争议焦点、任务和日程" onCompositionStart={() => { composing.current = true; }} onCompositionEnd={event => { composing.current = false; if (view === 'search') setResultQuery(event.currentTarget.value.trim()); }} value={caseSearch} onChange={(event) => { setCaseSearch(event.target.value); if (!composing.current && view === 'search') setResultQuery(event.target.value.trim()); }} onKeyDown={handleSearchEscape} placeholder="搜索案件、客户、文书、证据或争议焦点" /><kbd>Ctrl K</kbd></form><QuickMenu create={quick} /><button type="button" className={assistantOpen ? 'assistant-trigger active' : 'assistant-trigger'} aria-expanded={assistantOpen} aria-controls="assistant-drawer" aria-keyshortcuts="Control+Shift+A" title="AI 小助理（Ctrl+Shift+A）" onClick={() => setAssistantOpen((current) => !current)}><Sparkles size={16} aria-hidden="true" /> AI 小助理<kbd>Ctrl Shift A</kbd></button>
+  const navItems: SidebarNavItem[] = [
+    { id: 'dashboard', label: '工作台', active: view === 'dashboard', onActivate: () => switchModule('dashboard') },
+    { id: 'briefcase', label: '案件', active: view === 'cases' || ['new-case', 'edit-case'].includes(view), onActivate: () => switchModule('cases') },
+    { id: 'users', label: '客户', active: view === 'clients' || ['new-client', 'client-detail', 'edit-client'].includes(view), onActivate: () => switchModule('clients') },
+    { id: 'file', label: '文书', active: view === 'documents', onActivate: () => switchModule('documents') },
+    { id: 'folder', label: '证据', active: view === 'evidence', onActivate: () => switchModule('evidence') },
+    { id: 'calendar', label: '任务与日历', active: view === 'tasks', onActivate: () => switchModule('tasks') }
+  ];
+  const footerNavItems: SidebarNavItem[] = [
+    { id: 'settings', label: '设置', title: '设置', active: view === 'settings', onActivate: () => switchModule('settings') }
+  ];
+  const assistantPhaseLabel = assistantStatus.phase === 'generating'
+    ? '正在生成'
+    : assistantStatus.phase === 'completed'
+      ? '已完成，可查看回答'
+      : assistantStatus.phase === 'failed'
+        ? '生成失败'
+        : assistantStatus.phase === 'stopped'
+          ? '已停止'
+          : '';
+  const assistantNoticeText = assistantStatus.phase === 'completed'
+    ? 'AI 回答已完成'
+    : assistantStatus.phase === 'failed'
+      ? 'AI 回答生成失败'
+      : assistantStatus.phase === 'stopped'
+        ? 'AI 回答已停止'
+        : '';
+  useEffect(() => {
+    if (assistantOpen || !assistantNoticeText || assistantNoticeDismissed) return undefined;
+    const timer = window.setTimeout(() => setAssistantNoticeDismissed(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, [assistantOpen, assistantNoticeText, assistantNoticeDismissed, assistantStatus.phase]);
+
+  return <ErrorBoundary><div className="application-shell"><SidebarNav items={navItems} footerItems={footerNavItems} />
+    <section className="workspace"><header className="topbar"><form className="global-search" onSubmit={submitSearch}>
+      <Search size={18} aria-hidden="true" />
+      <input
+        ref={searchInputRef}
+        maxLength={200}
+        autoComplete="off"
+        aria-label="全局搜索案件、客户、文书、证据、争议焦点、任务和日程"
+        aria-autocomplete="list"
+        aria-activedescendant={activeSearchItem?.id}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={(event) => {
+          composing.current = false;
+          if (view === 'search') scheduleSearchQuery(event.currentTarget.value);
+        }}
+        value={caseSearch}
+        onChange={(event) => {
+          setCaseSearch(event.target.value);
+          if (!composing.current && view === 'search') scheduleSearchQuery(event.target.value);
+        }}
+        onKeyDown={handleSearchEscape}
+        placeholder="搜索案件、客户、文书、证据或争议焦点"
+      />
+      <kbd>Ctrl K</kbd>
+    </form><QuickMenu create={quick} /><button type="button" className={assistantOpen ? 'assistant-trigger active' : 'assistant-trigger'} aria-expanded={assistantOpen} aria-controls="assistant-drawer" aria-keyshortcuts="Control+Shift+A" aria-busy={assistantStatus.phase === 'generating' || undefined} aria-label={`${assistantPhaseLabel ? `AI 小助理，${assistantPhaseLabel}` : 'AI 小助理'}（Ctrl+Shift+A）`} title={`AI 小助理（Ctrl+Shift+A）${assistantPhaseLabel ? ` · ${assistantPhaseLabel}` : ''}`} onClick={() => setAssistantOpen((current) => !current)}><Sparkles size={16} aria-hidden="true" /> AI 小助理<span className="assistant-trigger-status" data-phase={assistantStatus.phase} aria-hidden="true" /><kbd>Ctrl Shift A</kbd></button>
     <span className="local-status" data-tone={dirtyCount > 0 ? 'warn' : savingCount > 0 ? 'busy' : 'ok'} title="本地工作区状态">
       <i className="dot" aria-hidden="true" />
       {dirtyCount > 0 ? dirtyCount + ' 处未保存' : savingCount > 0 ? '正在保存' : '本地就绪'}
@@ -455,7 +576,16 @@ function AppContent(): ReactElement {
       void window.lawyerWorkbench.settings.markRead(kind).then(() => {
         if (kind === 'notice') setUnread(false);
       }).catch(() => setStartupError('阅读状态未保存，请检查工作区写入权限。'));
-    }} />}<ThemeToggle onError={setStartupError} /><button className="settings-button" type="button" title="设置" aria-label="设置" onClick={() => switchModule('settings')}><Settings size={19} aria-hidden="true" /></button></header><main className="content"><PageState.Provider value={page}>
+    }} />}<ThemeToggle onError={setStartupError} /><IconTooltipButton className="settings-button" label="设置" onClick={() => switchModule('settings')}><Settings size={19} aria-hidden="true" /></IconTooltipButton></header>
+    {!assistantOpen && assistantNoticeText && !assistantNoticeDismissed && <div className="assistant-background-notice">
+      <span aria-hidden="true">{assistantNoticeText}</span>
+      <span className="assistant-background-notice-actions">
+        <button type="button" className="text-button" onClick={() => setAssistantOpen(true)}>查看</button>
+        <button type="button" className="text-button" aria-label="关闭后台状态提示" onClick={() => setAssistantNoticeDismissed(true)}>关闭</button>
+      </span>
+    </div>}
+    {!assistantOpen && assistantNoticeText && <p className="sr-only" role="status">{assistantNoticeText}</p>}
+    <main className="content"><PageState.Provider value={page}>
       {((view === 'tasks' && target) || view === 'search') && <button className="back-link" onClick={back}>返回上一页</button>}
       {saved > 0 && <span role="status" className="saved-toast">已保存</span>}
       {recordToast && <div className="record-toast" role="status">
@@ -497,7 +627,7 @@ function AppContent(): ReactElement {
       {view === 'evidence' && <EvidenceWorkspace onOpenCase={(id) => { void openCaseById(id); }} />}
       {view === 'settings' && <SettingsPage onRead={setReading} onChoice={() => { setAskUpdates(false); setAvailable(''); }} available={available} focusSection={settingsFocus} focusTick={settingsFocusTick} />}
       {view === 'tasks' && <TaskCalendarPage key={target ?? 'list'} targetId={target} onOpenCase={(id) => { void openCaseById(id); }} />}
-      {view === 'search' && <GlobalSearchResults key={resultQuery} query={resultQuery} onSchedule={openSchedule} onOpenCase={openCase} onOpenClient={openClient} onOpenCaseWorkspace={openCaseById} />}
+      {view === 'search' && <GlobalSearchResults query={resultQuery} activeIndex={searchActiveIndex} selectionStatus={searchSelectionStatus} onItemsChange={handleSearchItemsChange} onSchedule={openSchedule} onOpenCase={openCase} onOpenClient={openClient} onOpenCaseWorkspace={openCaseById} />}
       {startupState && <span className="runtime-version">本地数据库结构版本 {startupState.databaseSchemaVersion}</span>}
     </PageState.Provider></main></section>
     <AssistantDrawer
@@ -510,6 +640,7 @@ function AppContent(): ReactElement {
       readerOpen={Boolean(assistantReader)}
       onOpenSettings={() => openSettingsSection('ai')}
       onOpenRules={() => openSettingsSection('rules')}
+      onStatusChange={handleAssistantStatus}
     />
     {assistantReader && <FocusReadDialog
       document={assistantReader.document}

@@ -1,14 +1,21 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, RefreshCw, Square, X } from 'lucide-react';
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Check, Copy, RefreshCw, Square, X } from 'lucide-react';
 import type {
   CaseSummaryDraft,
   SummaryCitation,
   SummaryConflict,
   SummaryOptions,
   SummaryPreview,
-  SummarySelectionInput
+  SummarySelectionInput,
+  SummarySource
 } from '../../shared/ai';
 import { CustomSelect } from '../components/custom-select';
+import { scrollBehavior } from '../components/motion';
+import { useModalFocusTrap } from '../components/use-modal-focus-trap';
+import { CitationTrigger, type CitationCardData } from '../components/citation-card';
+import { IconTooltipButton } from '../components/icon-tooltip';
+
+const COPY_FEEDBACK_MS = 1800;
 
 interface CaseSummaryDialogProps {
   caseId: string;
@@ -34,6 +41,7 @@ function createRequestId(): string {
 export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResultAvailability }: CaseSummaryDialogProps): ReactElement | null {
   const [options, setOptions] = useState<SummaryOptions>();
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string>();
   const [selection, setSelection] = useState<SelectionState>({ fields: [], documentIds: [], evidenceIds: [] });
   const [model, setModel] = useState('');
@@ -55,9 +63,55 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
   const resultRef = useRef<CaseSummaryDraft | undefined>(undefined);
   resultRef.current = result;
   const stopRef = useRef<() => void>(() => undefined);
+  const dialogRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const savedScrollRef = useRef(0);
+  const resultHeadingRef = useRef<HTMLHeadingElement>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  const optionsRef = useRef<SummaryOptions | undefined>(undefined);
+  optionsRef.current = options;
+  const onResultAvailabilityRef = useRef(onResultAvailability);
+  onResultAvailabilityRef.current = onResultAvailability;
+  const scrollGuardRef = useRef(false);
+  useModalFocusTrap(dialogRef, open);
+
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = undefined;
+    }
+  }, []);
+  useEffect(() => () => clearCopyTimer(), [clearCopyTimer]);
+
+  // 重新打开并已有缓存内容时，在浏览器绘制前同步恢复阅读位置，避免先闪到顶部。
+  useLayoutEffect(() => {
+    if (!open || loading) return undefined;
+    const body = bodyRef.current;
+    if (!body) return undefined;
+    const target = savedScrollRef.current;
+    if (target <= 0) return undefined;
+    scrollGuardRef.current = true;
+    body.scrollTop = target;
+    let innerFrame = 0;
+    const frame = window.requestAnimationFrame(() => {
+      if (bodyRef.current) bodyRef.current.scrollTop = savedScrollRef.current;
+      innerFrame = window.requestAnimationFrame(() => { scrollGuardRef.current = false; });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (innerFrame) window.cancelAnimationFrame(innerFrame);
+    };
+  }, [open, loading, refreshing]);
+
+  useEffect(() => {
+    if (!open) scrollGuardRef.current = false;
+  }, [open]);
 
   const loadOptions = useCallback(async (targetCaseId: string) => {
-    setLoading(true); setLoadError(undefined);
+    const hasCached = loadedCase.current === targetCaseId && Boolean(optionsRef.current);
+    if (hasCached) setRefreshing(true);
+    else setLoading(true);
+    setLoadError(undefined);
     try {
       const next = await window.lawyerWorkbench.ai.summaryOptions(targetCaseId);
       setOptions(next);
@@ -65,26 +119,34 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
         loadedCase.current = targetCaseId;
         setSelection({ fields: next.fields.filter((field) => field.defaultSelected).map((field) => field.key), documentIds: [], evidenceIds: [] });
         setModel(next.defaultModel);
-        setResult(undefined); onResultAvailability(false);
+        setResult(undefined); onResultAvailabilityRef.current(false);
       } else {
         setModel((current) => next.models.some((item) => item.value === current) ? current : next.defaultModel);
-        setSelection((current) => ({
-          fields: current.fields.filter((key) => next.fields.some((field) => field.key === key && field.selectable)),
-          documentIds: current.documentIds.filter((id) => next.documents.some((document) => document.id === id && document.readable)),
-          evidenceIds: current.evidenceIds.filter((id) => next.evidence.some((item) => item.id === id))
-        }));
+        setSelection((current) => {
+          const fields = current.fields.filter((key) => next.fields.some((field) => field.key === key && field.selectable));
+          const documentIds = current.documentIds.filter((id) => next.documents.some((document) => document.id === id && document.readable));
+          const evidenceIds = current.evidenceIds.filter((id) => next.evidence.some((item) => item.id === id));
+          if (fields.length === current.fields.length && documentIds.length === current.documentIds.length && evidenceIds.length === current.evidenceIds.length) return current;
+          return { fields, documentIds, evidenceIds };
+        });
       }
     } catch (reason) {
       setLoadError(readMessage(reason, '案件材料列表加载失败，请稍后重试。'));
-    } finally { setLoading(false); }
-  }, [onResultAvailability]);
+    } finally { setLoading(false); setRefreshing(false); }
+  }, []);
 
   useEffect(() => {
     setOptions(undefined); setSelection({ fields: [], documentIds: [], evidenceIds: [] }); setModel('');
     setPreview(undefined); setConfirmed(false); setResult(undefined); setError(undefined); setStopped(undefined);
+    setRefreshing(false);
+    clearCopyTimer(); setCopied(false);
     loadedCase.current = undefined;
-    onResultAvailability(false);
-  }, [caseId, onResultAvailability]);
+    onResultAvailabilityRef.current(false);
+  }, [caseId, clearCopyTimer]);
+
+  useEffect(() => {
+    savedScrollRef.current = 0;
+  }, [caseId]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,7 +157,7 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
 
   useEffect(() => {
     if (!open) return undefined;
-    setConfirmed(false); setPreview(undefined); setPreviewError(undefined); setError(undefined); setStopped(undefined);
+    setConfirmed(false); setPreviewError(undefined); setError(undefined); setStopped(undefined);
     if (!options || !model || !hasSelection) {
       setPreparing(false);
       if (options && !hasSelection) setPreviewError('请至少选择一项案件字段或可读取的文本材料。');
@@ -124,6 +186,7 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
 
   const changeSelection = (updater: (current: SelectionState) => SelectionState) => {
     if (generatingRef.current) return;
+    clearCopyTimer();
     setConfirmed(false); setError(undefined); setStopped(undefined); setCopied(false);
     if (resultRef.current) { setResult(undefined); onResultAvailability(false); }
     setSelection(updater);
@@ -134,6 +197,7 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
 
   const changeModel = (next: string) => {
     if (generatingRef.current) return;
+    clearCopyTimer();
     setConfirmed(false); setError(undefined); setStopped(undefined); setCopied(false);
     if (resultRef.current) { setResult(undefined); onResultAvailability(false); }
     setModel(next);
@@ -154,6 +218,7 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
     if (!preview || !confirmed || !options?.configured) return;
     generatingRef.current = true;
     startedAtRef.current = Date.now();
+    clearCopyTimer();
     setGenerating(true); setStopping(false); setError(undefined); setStopped(undefined); setCopied(false);
     setResult(undefined); onResultAvailability(false);
     const requestId = createRequestId();
@@ -186,16 +251,24 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
   };
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
+      event.stopPropagation();
       requestCloseRef.current();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+      return;
+    }
+    event.stopPropagation();
+  };
+
+  const markCopied = () => {
+    setCopied(true);
+    clearCopyTimer();
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = undefined;
+      setCopied(false);
+    }, COPY_FEEDBACK_MS);
+  };
 
   const copyResult = async () => {
     if (!result) return;
@@ -203,24 +276,55 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
       else fallbackCopy(text);
-      setCopied(true);
+      markCopied();
     } catch {
-      try { fallbackCopy(text); setCopied(true); } catch { setError('复制失败，请手动选择摘要文本复制。'); }
+      try { fallbackCopy(text); markCopied(); } catch {
+        clearCopyTimer();
+        setCopied(false);
+        setError('复制失败，请手动选择摘要文本复制。');
+      }
     }
   };
 
+  const jumpToResult = () => {
+    const heading = resultHeadingRef.current;
+    if (!heading) return;
+    heading.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() });
+    heading.focus({ preventScroll: true });
+  };
+
+  const completionCounts = result ? {
+    known: result.knownFacts.length,
+    dates: result.keyDates.length,
+    unverified: result.unverified.length,
+    conflicts: result.conflicts.length
+  } : undefined;
+  const completionSummary = completionCounts
+    ? `已知事实 ${completionCounts.known} 项，关键日期 ${completionCounts.dates} 项，待核实 ${completionCounts.unverified} 项，材料分歧 ${completionCounts.conflicts} 项。`
+    : '';
+  const summaryAnnouncement = generating
+    ? `正在请求 ${options?.providerLabel ?? 'AI 服务'} 生成摘要草稿，请稍候。`
+    : result
+      ? `摘要已生成：${completionSummary}`
+      : stopped ?? '';
+
   if (!open) return null;
   return <div className="summary-dialog-backdrop" role="presentation">
-    <section className="summary-dialog" role="dialog" aria-modal="true" aria-label="生成案件摘要" tabIndex={-1} onKeyDown={(event) => event.stopPropagation()}>
+    <section ref={dialogRef} className="summary-dialog" role="dialog" aria-modal="true" aria-label="生成案件摘要" tabIndex={-1} onKeyDown={onDialogKeyDown}>
       <header className="summary-dialog-heading">
-        <div><p className="eyebrow">DeepSeek 摘要草稿</p><h2>生成案件摘要</h2><small>{options?.caseName ?? '当前案件'}</small></div>
-        <button type="button" className="icon-button" title="关闭案件摘要" aria-label="关闭案件摘要" onClick={requestClose}><X size={18} /></button>
+        <div><p className="eyebrow">{options?.providerLabel ?? 'AI 服务'} 摘要草稿</p><h2>生成案件摘要</h2><small>{options?.caseName ?? '当前案件'}{refreshing ? ' · 正在刷新材料…' : ''}</small></div>
+        <IconTooltipButton className="icon-button" label="关闭案件摘要" onClick={requestClose}><X size={18} /></IconTooltipButton>
       </header>
-      <div className="summary-dialog-body">
-        {loading && <p className="table-message">正在读取本案材料...</p>}
+      <p className="sr-only" role="status">{summaryAnnouncement}</p>
+      <div className="summary-dialog-body" ref={bodyRef} onScroll={(event) => {
+        const top = event.currentTarget.scrollTop;
+        if (scrollGuardRef.current && savedScrollRef.current > 0 && top === 0) return;
+        savedScrollRef.current = top;
+      }}>
+        {loading && !options && <p className="table-message">正在读取本案材料...</p>}
         {loadError && <p className="form-error" role="alert">{loadError}</p>}
-        {!loading && options && <>
-          {!options.configured && <p className="form-error" role="alert">尚未配置 DeepSeek API Key。请先到「设置」填写并测试连接；当前可以查看发送预览，但不能发送。</p>}
+        {options && <>
+          {!options.configured && <p className="form-error" role="alert">尚未配置 {options.providerLabel} API Key。请先到「设置」填写并测试连接；当前可以查看发送预览，但不能发送。</p>}
           <section className="summary-pick">
             <div className="summary-pick-heading"><h3>1. 选择本案字段和材料</h3><small>只有勾选内容才会进入发送预览</small></div>
             <div className="summary-option-group">
@@ -260,9 +364,9 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
 
           <section className="summary-preview">
             <div className="summary-pick-heading"><h3>2. 核对接收方与完整发送内容</h3></div>
-            {preparing && <p className="table-message" role="status">正在生成发送预览…</p>}
+            {preparing && <p className="table-message" role="status">{preview ? '正在更新发送预览…' : '正在生成发送预览…'}</p>}
             {previewError && <p className="form-error" role="alert">{previewError}</p>}
-            {preview && !preparing && <>
+            {preview && <>
               <dl className="summary-receiver">
                 <div><dt>接收方</dt><dd data-receiver>{preview.providerLabel}<small>{preview.endpoint}</small></dd></div>
                 <div><dt>模型</dt><dd data-preview-model>{preview.model}</dd></div>
@@ -273,49 +377,69 @@ export function CaseSummaryDialog({ caseId, open, onClose, onOpenSource, onResul
                 <h4>发送内容</h4><pre data-send-content>{preview.userPrompt}</pre>
               </div>
               <label className="summary-confirm-check">
-                <input type="checkbox" checked={confirmed} disabled={generating || !options.configured} onChange={(event) => setConfirmed(event.target.checked)} />
+                <input type="checkbox" checked={confirmed} disabled={generating || preparing || !options.configured} onChange={(event) => setConfirmed(event.target.checked)} />
                 <span>我已核对接收方、模型和以上完整发送内容，确认发送</span>
               </label>
-              <div className="form-actions summary-send-actions">
-                {generating
-                  ? <button type="button" className="danger-button" disabled={stopping} onClick={stop}><Square size={14} /> {stopping ? '正在停止…' : '停止生成'}</button>
-                  : <button type="button" className="primary-button" disabled={!confirmed || preparing || !options.configured} onClick={() => void generate()}><RefreshCw size={15} /> 确认并发送</button>}
-                <button type="button" className="secondary-button" disabled={generating} onClick={requestClose}>取消</button>
-              </div>
             </>}
           </section>
 
-          <section className="summary-result" aria-live="polite">
-            {generating && <p className="operation-feedback" role="status">正在请求 DeepSeek 生成摘要草稿，请稍候。可随时停止，不会写回案件。</p>}
-            {stopped && <p className="operation-feedback" role="status">{stopped}</p>}
+          <section className="summary-result">
+            {generating && <p className="operation-feedback">正在请求 {options?.providerLabel ?? '当前生效厂商'} 生成摘要草稿，请稍候。可随时停止，不会写回案件。</p>}
+            {stopped && <p className="operation-feedback">{stopped}</p>}
             {error && <p className="form-error" role="alert">{error}</p>}
             {result && <>
               <div className="ai-draft-banner" role="note"><strong>{result.disclaimer}</strong><span>结果仅显示为草稿，不会自动写回案件；引用编号仅来自本次实际发送的来源。</span></div>
+              <h3 ref={resultHeadingRef} tabIndex={-1} className="summary-result-title">摘要结果</h3>
+              <p className="summary-completion">{completionSummary}</p>
               <div className="summary-result-toolbar">
                 <span className="subtle">模型：{result.model} · 生成了 {result.sources.length} 项来源中的可核对草稿</span>
-                <button type="button" className="secondary-button" onClick={() => void copyResult()}><Copy size={15} /> {copied ? '已复制' : '复制摘要'}</button>
+                <button type="button" className="secondary-button" onClick={() => void copyResult()}>{copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />} {copied ? '已复制' : '复制摘要'}</button>
               </div>
-              <SummaryResultView result={result} onOpenSource={onOpenSource} />
+              <SummaryResultView result={result} caseName={options?.caseName ?? '当前案件'} onOpenSource={onOpenSource} />
             </>}
             {!result && !generating && !stopped && !error && <p className="subtle-empty">生成完成后，摘要草稿会显示在这里。</p>}
           </section>
         </>}
       </div>
+      {!loading && options && preview && <footer className="summary-dialog-footer">
+        <div className="summary-dialog-footer-actions">
+          {result && <button type="button" className="secondary-button" onClick={jumpToResult}>查看结果</button>}
+          {generating
+            ? <button type="button" className="danger-button" disabled={stopping} onClick={stop}><Square size={14} /> {stopping ? '正在停止…' : '停止生成'}</button>
+            : <button type="button" className="primary-button" disabled={!confirmed || preparing || !options.configured} onClick={() => void generate()}><RefreshCw size={15} /> 确认并发送</button>}
+          <button type="button" className="secondary-button" disabled={generating} onClick={requestClose}>取消</button>
+        </div>
+      </footer>}
     </section>
   </div>;
 }
 
-function SummaryResultView({ result, onOpenSource }: { result: CaseSummaryDraft; onOpenSource(citation: SummaryCitation): void }): ReactElement {
+function summarySourceCard(source: SummarySource, caseName: string): CitationCardData {
+  const typeLabel = source.kind === 'field' ? '案件字段' : source.kind === 'document' ? '文书' : '证据';
+  const title = source.kind === 'field'
+    ? source.label
+    : source.label.replace(/^(文书|证据)《/, '').replace(/》$/, '').trim() || source.label;
+  return {
+    typeLabel,
+    title,
+    caseName,
+    locator: source.kind === 'field' ? source.label : null,
+    excerpt: source.preview
+  };
+}
+
+function SummaryResultView({ result, caseName, onOpenSource }: { result: CaseSummaryDraft; caseName: string; onOpenSource(citation: SummaryCitation): void }): ReactElement {
   const hasKnown = result.knownFacts.length > 0 || result.conflicts.length > 0;
+  const sourceByNumber = new Map(result.sources.map((source) => [source.number, source]));
   return <div className="summary-result-content">
     {hasKnown && <section className="summary-block">
       <h3>已知事实</h3>
       {result.conflicts.length > 0 && <div className="summary-conflicts">
         <h4>材料分歧（并列核对，不合并）</h4>
-        {result.conflicts.map((conflict, index) => <ConflictCard key={`${conflict.topic}-${index}`} conflict={conflict} onOpenSource={onOpenSource} />)}
+        {result.conflicts.map((conflict, index) => <ConflictCard key={`${conflict.topic}-${index}`} conflict={conflict} caseName={caseName} sources={sourceByNumber} onOpenSource={onOpenSource} />)}
       </div>}
       {result.knownFacts.length > 0 && <ul className="summary-statements">
-        {result.knownFacts.map((fact, index) => <li key={`fact-${index}`}><p>{fact.text}</p><CitationButtons citations={fact.citations} onOpenSource={onOpenSource} /></li>)}
+        {result.knownFacts.map((fact, index) => <li key={`fact-${index}`}><p>{fact.text}</p><CitationButtons citations={fact.citations} caseName={caseName} sources={sourceByNumber} onOpenSource={onOpenSource} /></li>)}
       </ul>}
     </section>}
     {result.keyDates.length > 0 && <section className="summary-block">
@@ -323,7 +447,7 @@ function SummaryResultView({ result, onOpenSource }: { result: CaseSummaryDraft;
       <ul className="summary-statements">
         {result.keyDates.map((item, index) => <li key={`date-${index}`}>
           <p><time className="summary-date">{item.date}</time> {item.text}</p>
-          <CitationButtons citations={item.citations} onOpenSource={onOpenSource} />
+          <CitationButtons citations={item.citations} caseName={caseName} sources={sourceByNumber} onOpenSource={onOpenSource} />
         </li>)}
       </ul>
     </section>}
@@ -333,7 +457,7 @@ function SummaryResultView({ result, onOpenSource }: { result: CaseSummaryDraft;
         {result.unverified.map((item, index) => <li key={`verify-${index}`}>
           <p><span className="verify-badge">待核实</span> {item.text}</p>
           {item.note && <small className="summary-note">{item.note}</small>}
-          <CitationButtons citations={item.citations} onOpenSource={onOpenSource} />
+          <CitationButtons citations={item.citations} caseName={caseName} sources={sourceByNumber} onOpenSource={onOpenSource} />
         </li>)}
       </ul>
     </section>}
@@ -345,31 +469,46 @@ function SummaryResultView({ result, onOpenSource }: { result: CaseSummaryDraft;
     <details className="summary-source-legend">
       <summary>本次发送来源编号（{result.sources.length} 项，只有这些编号可点回原文）</summary>
       <ol>{result.sources.map((source) => <li key={source.number}>
-        <button type="button" className="source-link" onClick={() => onOpenSource({ number: source.number, key: source.key, kind: source.kind, targetId: source.targetId, ...(source.field ? { field: source.field } : {}), label: source.label })}>
-          来源 {source.number} · {source.label}
-        </button>
+        <CitationTrigger
+          card={summarySourceCard(source, caseName)}
+          className="source-link"
+          resetKey={`${result.generatedAt}-${source.key}-${source.number}`}
+          onActivate={() => onOpenSource({ number: source.number, key: source.key, kind: source.kind, targetId: source.targetId, ...(source.field ? { field: source.field } : {}), label: source.label })}
+        >来源 {source.number} · {source.label}</CitationTrigger>
         <small>{source.preview}</small>
       </li>)}</ol>
     </details>
   </div>;
 }
 
-function ConflictCard({ conflict, onOpenSource }: { conflict: SummaryConflict; onOpenSource(citation: SummaryCitation): void }): ReactElement {
+function ConflictCard({ conflict, caseName, sources, onOpenSource }: { conflict: SummaryConflict; caseName: string; sources: Map<number, SummarySource>; onOpenSource(citation: SummaryCitation): void }): ReactElement {
   return <article className="summary-conflict-card">
     <header><strong>{conflict.topic}</strong>{conflict.needsVerification && <span className="verify-badge">有待核实项</span>}</header>
     <div className="summary-conflict-positions">
       {conflict.positions.map((position, index) => <div key={index} className="summary-conflict-position">
         <p>{position.text}</p>
         {position.needsVerification && <><span className="verify-badge">待核实</span>{position.note && <small className="summary-note">{position.note}</small>}</>}
-        <CitationButtons citations={position.citations} onOpenSource={onOpenSource} />
+        <CitationButtons citations={position.citations} caseName={caseName} sources={sources} onOpenSource={onOpenSource} />
       </div>)}
     </div>
   </article>;
 }
 
-function CitationButtons({ citations, onOpenSource }: { citations: SummaryCitation[]; onOpenSource(citation: SummaryCitation): void }): ReactElement | null {
+function CitationButtons({ citations, caseName, sources, onOpenSource }: { citations: SummaryCitation[]; caseName: string; sources: Map<number, SummarySource>; onOpenSource(citation: SummaryCitation): void }): ReactElement | null {
   if (citations.length === 0) return null;
-  return <span className="summary-citations">{citations.map((citation) => <button key={`${citation.number}-${citation.key}`} type="button" className="source-link" title="点回原文核对" onClick={() => onOpenSource(citation)}>来源 {citation.number} · {citation.label}</button>)}</span>;
+  return <span className="summary-citations">{citations.map((citation) => {
+    const source = sources.get(citation.number);
+    if (!source || source.key !== citation.key) {
+      return <span key={`${citation.number}-${citation.key}`} className="assistant-unverified">来源 {citation.number} · {citation.label} · 待核实</span>;
+    }
+    return <CitationTrigger
+      key={`${citation.number}-${citation.key}`}
+      card={summarySourceCard(source, caseName)}
+      className="source-link"
+      resetKey={`${caseName}-${source.key}-${source.number}`}
+      onActivate={() => onOpenSource(citation)}
+    >来源 {citation.number} · {citation.label}</CitationTrigger>;
+  })}</span>;
 }
 
 function snippet(value: string, maxLength: number): string {

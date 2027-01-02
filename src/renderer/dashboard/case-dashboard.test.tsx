@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultUiPreferences, type HomeModuleSetting, type UiPreferences } from '../../shared/ui-preferences';
@@ -118,4 +118,175 @@ it('falls back to the default layout when uiPrefs or documents are unavailable',
   expect(await screen.findByText('今日时间线')).toBeTruthy();
   expect(screen.getByText('核对材料')).toBeTruthy();
   expect(screen.getByText('统计概览')).toBeTruthy();
+});
+
+function useDynamicDeadlines(list: typeof dashboardData.deadlines) {
+  const statuses = new Map<string, string>();
+  tasks.setStatus.mockImplementation(async (id: string, status: string) => { statuses.set(id, status); });
+  cases.getDashboard.mockImplementation(async () => ({ ...dashboardData, deadlines: list.filter((task) => statuses.get(task.id) !== '已完成') }));
+  return statuses;
+}
+
+const flushPromises = async () => {
+  await act(async () => { for (let index = 0; index < 6; index += 1) await Promise.resolve(); });
+};
+
+it('连续完成保留最近 5 条待撤销记录、溢出明确提示、新完成刷新 6 秒并按后进先出逐条撤销', async () => {
+  vi.useFakeTimers();
+  const list = Array.from({ length: 6 }, (_, index) => ({ id: `t-${index + 1}`, title: `连续任务${index + 1}`, dueDate: today, caseId: null, caseName: null }));
+  useDynamicDeadlines(list);
+  try {
+    render(<CaseDashboardView {...baseProps} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await flushPromises();
+    const check = (id: string) => screen.getByLabelText(`完成连续任务${id}`) as HTMLInputElement;
+    fireEvent.click(check('1'));
+    await flushPromises();
+    expect(screen.getByText(/已完成「连续任务1」/)).toBeTruthy();
+    let toast = document.querySelector('.undo-toast') as HTMLElement;
+    expect(toast.textContent).toContain('剩余 6 秒');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(toast.textContent).toContain('剩余 4 秒');
+    fireEvent.click(check('2'));
+    await flushPromises();
+    toast = document.querySelector('.undo-toast') as HTMLElement;
+    expect(toast.textContent).toContain('已完成「连续任务2」');
+    expect(toast.textContent).toContain('还有 1 条待撤销');
+    expect(toast.textContent).toContain('剩余 6 秒');
+    for (const id of ['3', '4', '5', '6']) {
+      fireEvent.click(check(id));
+      await flushPromises();
+    }
+    const overflowNotice = document.querySelector('.undo-toast-notice') as HTMLElement;
+    expect(overflowNotice.textContent).toContain('仅保留最近 5 条撤销记录');
+    expect(document.querySelector('.undo-toast-message')?.textContent).toContain('连续任务6');
+    expect(document.querySelector('.undo-toast-message')?.textContent).toContain('还有 4 条待撤销');
+
+    fireEvent.click(screen.getByRole('button', { name: /撤销/ }));
+    await flushPromises();
+    await flushPromises();
+    expect(tasks.setStatus).toHaveBeenLastCalledWith('t-6', '待处理');
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await flushPromises();
+    expect(screen.getByText(/已完成「连续任务5」/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /撤销/ }));
+    await flushPromises();
+    await flushPromises();
+    expect(tasks.setStatus).toHaveBeenLastCalledWith('t-5', '待处理');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('组倒计时按真实剩余时间走完，hover/焦点/页面隐藏时暂停，到期移除且不误删任务', async () => {
+  vi.useFakeTimers();
+  const list = [{ id: 't-pause', title: '暂停任务', dueDate: today, caseId: null, caseName: null }];
+  useDynamicDeadlines(list);
+  let visibility: DocumentVisibilityState = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  try {
+    render(<CaseDashboardView {...baseProps} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await flushPromises();
+    fireEvent.click(screen.getByLabelText('完成暂停任务'));
+    await flushPromises();
+    const toast = document.querySelector('.undo-toast') as HTMLElement;
+    expect(toast.textContent).toContain('剩余 6 秒');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(toast.textContent).toContain('剩余 4 秒');
+
+    fireEvent.mouseOver(toast, { relatedTarget: document.body });
+    expect(toast.textContent).toContain('已暂停 · 剩余 4 秒');
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(toast.textContent).toContain('已暂停 · 剩余 4 秒');
+    expect(tasks.setStatus).toHaveBeenCalledTimes(1);
+    fireEvent.mouseOut(toast, { relatedTarget: document.body });
+
+    const undoButton = within(toast).getByRole('button', { name: /撤销/ });
+    act(() => { undoButton.focus(); });
+    expect(toast.textContent).toContain('已暂停 · 剩余 4 秒');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(toast.textContent).toContain('已暂停 · 剩余 4 秒');
+    act(() => { screen.getByRole('button', { name: '新建案件' }).focus(); });
+    await flushPromises();
+
+    visibility = 'hidden';
+    fireEvent(document, new Event('visibilitychange'));
+    expect(toast.textContent).toContain('已暂停 · 剩余 4 秒');
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(document.querySelector('.undo-toast')).toBeTruthy();
+    visibility = 'visible';
+    fireEvent(document, new Event('visibilitychange'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(document.querySelector('.undo-toast')?.textContent).toContain('剩余 1 秒');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(document.querySelector('.undo-toast')).toBeNull();
+    expect(tasks.setStatus).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('撤销时限已到，已完成任务不再保留撤销入口。')).toBeTruthy();
+  } finally {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    vi.useRealTimers();
+  }
+});
+
+it('撤销失败保留条目与可理解错误，过期后才移除', async () => {
+  vi.useFakeTimers();
+  const list = [{ id: 't-fail', title: '失败任务', dueDate: today, caseId: null, caseName: null }];
+  useDynamicDeadlines(list);
+  tasks.setStatus.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('db locked'));
+  try {
+    render(<CaseDashboardView {...baseProps} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await flushPromises();
+    fireEvent.click(screen.getByLabelText('完成失败任务'));
+    await flushPromises();
+    fireEvent.click(screen.getByRole('button', { name: /撤销/ }));
+    await flushPromises();
+    expect(document.querySelector('.undo-toast-error')?.textContent).toBe('撤销失败，任务保持已完成，请重试。');
+    const toast = document.querySelector('.undo-toast') as HTMLElement;
+    expect(toast).toBeTruthy();
+    expect(within(toast).getByRole('button', { name: /撤销/ })).toBeTruthy();
+    expect((within(toast).getByRole('button', { name: /撤销/ }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(document.querySelector('.undo-toast')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('减少动效下完成即移除：焦点移到下一条完成控件，模块无待办时移到模块标题容器；未从该行操作时不抢焦点', async () => {
+  document.documentElement.classList.add('reduced-motion');
+  const list = [
+    { id: 'o-1', title: '逾期任务甲', dueDate: '2026-12-20', caseId: null, caseName: null },
+    { id: 'o-2', title: '逾期任务乙', dueDate: '2026-12-20', caseId: null, caseName: null },
+    { id: 'o-3', title: '逾期任务丙', dueDate: '2026-12-20', caseId: null, caseName: null }
+  ];
+  useDynamicDeadlines(list);
+  try {
+    render(<CaseDashboardView {...baseProps} />);
+    await screen.findByText('逾期任务甲');
+    const newCase = screen.getByRole('button', { name: '新建案件' });
+    newCase.focus();
+    // 非该行发起（焦点在外部按钮）：移除后不得抢焦点。
+    fireEvent.click(screen.getByLabelText('完成逾期任务甲'));
+    await waitFor(() => expect(screen.queryByText('逾期任务甲')).toBeNull());
+    expect(document.activeElement).toBe(newCase);
+
+    const second = screen.getByLabelText('完成逾期任务乙') as HTMLInputElement;
+    second.focus();
+    fireEvent.click(second);
+    await waitFor(() => expect(screen.queryByText('逾期任务乙')).toBeNull());
+    const third = screen.getByLabelText('完成逾期任务丙') as HTMLInputElement;
+    expect(document.activeElement).toBe(third);
+
+    fireEvent.click(third);
+    await waitFor(() => expect(screen.queryByText('逾期任务丙')).toBeNull());
+    const module = document.querySelector('section[data-module="deadlines"]') as HTMLElement;
+    expect(document.activeElement).toBe(module);
+    expect(module.tabIndex).toBe(-1);
+    expect(module.getAttribute('aria-label')).toBe('到期事项');
+    expect(screen.getByText(/今日待办/)).toBeTruthy();
+  } finally {
+    document.documentElement.classList.remove('reduced-motion');
+  }
 });

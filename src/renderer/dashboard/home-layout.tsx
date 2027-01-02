@@ -1,6 +1,7 @@
 import { type ReactElement, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, LayoutGrid, Maximize2, RotateCcw, Square } from 'lucide-react';
 import { HOME_MODULE_LABELS, type HomeModuleId, type HomeModuleSetting } from '../../shared/ui-preferences';
+import { IconTooltipButton } from '../components/icon-tooltip';
 
 interface HomeLayoutProps {
   modules: HomeModuleSetting[];
@@ -36,15 +37,15 @@ export function HomeLayout({ modules, editing, saveError, onToggleEdit, onMove, 
     </div>
     {saveError && <p className="form-error" role="alert">{saveError}</p>}
     <div className="home-modules">
-      {visible.map((module) => <section key={module.id} className={module.size === 'wide' ? 'home-module wide' : 'home-module'} data-module={module.id}>
+      {visible.map((module) => <section key={module.id} className={module.size === 'wide' ? 'home-module wide' : 'home-module'} data-module={module.id} tabIndex={-1} aria-label={HOME_MODULE_LABELS[module.id]}>
         {!editing && <h2 className="home-module-title">{HOME_MODULE_LABELS[module.id]}</h2>}
         {editing && <div className="module-edit-bar">
           <strong>{HOME_MODULE_LABELS[module.id]}</strong>
           <span className="module-edit-actions">
-            <button type="button" className="icon-button" title="上移" aria-label={'上移' + HOME_MODULE_LABELS[module.id]} disabled={fullIndex(module.id) <= 0} onClick={() => onMove(module.id, -1)}><ArrowUp size={15} /></button>
-            <button type="button" className="icon-button" title="下移" aria-label={'下移' + HOME_MODULE_LABELS[module.id]} disabled={fullIndex(module.id) >= modules.length - 1} onClick={() => onMove(module.id, 1)}><ArrowDown size={15} /></button>
-            <button type="button" className="icon-button" title={module.size === 'wide' ? '改为标准宽度' : '改为宽幅'} aria-label={'切换宽度：' + HOME_MODULE_LABELS[module.id]} onClick={() => onResize(module.id)}>{module.size === 'wide' ? <Square size={15} /> : <Maximize2 size={15} />}</button>
-            <button type="button" className="icon-button" title="隐藏模块" aria-label={'隐藏' + HOME_MODULE_LABELS[module.id]} onClick={() => onHide(module.id)}><EyeOff size={15} /></button>
+            <IconTooltipButton className="icon-button" label={'上移' + HOME_MODULE_LABELS[module.id]} tooltip="上移" disabled={fullIndex(module.id) <= 0} onClick={() => onMove(module.id, -1)}><ArrowUp size={15} /></IconTooltipButton>
+            <IconTooltipButton className="icon-button" label={'下移' + HOME_MODULE_LABELS[module.id]} tooltip="下移" disabled={fullIndex(module.id) >= modules.length - 1} onClick={() => onMove(module.id, 1)}><ArrowDown size={15} /></IconTooltipButton>
+            <IconTooltipButton className="icon-button" label={'切换宽度：' + HOME_MODULE_LABELS[module.id]} tooltip={module.size === 'wide' ? '改为标准宽度' : '改为宽幅'} onClick={() => onResize(module.id)}>{module.size === 'wide' ? <Square size={15} /> : <Maximize2 size={15} />}</IconTooltipButton>
+            <IconTooltipButton className="icon-button" label={'隐藏' + HOME_MODULE_LABELS[module.id]} tooltip="隐藏模块" onClick={() => onHide(module.id)}><EyeOff size={15} /></IconTooltipButton>
           </span>
         </div>}
         {children(module.id)}

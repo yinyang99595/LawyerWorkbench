@@ -15,6 +15,8 @@ import { type CaseMemoryEntry, type CaseMemoryRecord } from '../../shared/ui-pre
 import { enqueueCaseMemoryUpdate, memoryWithRecord, memoryWithoutRecord, recordMatchesTab } from './case-memory';
 import { useUnsavedChangesNavigation } from '../components/unsaved-changes-guard';
 import { CustomSelect } from '../components/custom-select';
+import { scrollBehavior } from '../components/motion';
+import { useSimpleMenu } from '../components/use-simple-menu';
 
 export type CaseDetailTab = 'overview' | 'documents' | 'evidence' | 'issues' | 'matrix' | 'tasks';
 
@@ -47,7 +49,7 @@ export function CaseDetail({ backLabel, id, initialTab = 'overview', targetId, o
     if (!highlightField || tab !== 'overview') return undefined;
     const scrollTimer = window.setTimeout(() => {
       const element = document.querySelector(`[data-summary-field="${highlightField}"]`);
-      element?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      element?.scrollIntoView?.({ block: 'center', behavior: scrollBehavior() });
       (element as HTMLElement | null)?.focus?.({ preventScroll: true });
     }, 60);
     const clearTimer = window.setTimeout(() => setHighlightField(undefined), 6000);
@@ -185,7 +187,16 @@ export function CaseDetail({ backLabel, id, initialTab = 'overview', targetId, o
   };
 
   const [auxCollapsed, setAuxCollapsed] = useState(false);
-  const [moreTabsOpen, setMoreTabsOpen] = useState(false);
+  const moreMenu = useSimpleMenu<HTMLSpanElement, HTMLSpanElement>();
+  const {
+    open: moreTabsOpen,
+    toggle: toggleMoreTabs,
+    rootRef: moreTabsRootRef,
+    triggerRef: moreTabsTriggerRef,
+    menuRef: moreTabsMenuRef,
+    onRootKeyDown: onMoreTabsKeyDown,
+    onRootBlur: onMoreTabsBlur
+  } = moreMenu;
   const moreTabs = futureTabs.filter((value) => !['文书', '证据', '争议焦点'].includes(value));
   useEffect(() => {
     void window.lawyerWorkbench.uiPrefs?.get?.().then(prefs => setAuxCollapsed(prefs.workspace.auxCollapsed)).catch(() => undefined);
@@ -202,10 +213,10 @@ export function CaseDetail({ backLabel, id, initialTab = 'overview', targetId, o
     <div className="detail-heading"><div><p className="eyebrow">案件概览</p><h1 className="detail-title"><span data-summary-field="caseName" tabIndex={-1} className={highlightField === 'caseName' ? 'summary-source-highlight' : undefined}><InlineField label="案件名称" value={record.caseName} type="title" onSave={(next) => saveField('caseName', next)} /></span></h1><p className="case-subtitle"><span data-summary-field="caseNumber" tabIndex={-1} className={highlightField === 'caseNumber' ? 'summary-source-highlight' : undefined}>{record.caseNumber ?? '未填写案号'}</span> <span data-summary-field="status" tabIndex={-1} className={highlightField === 'status' ? 'summary-source-highlight' : undefined}><StatusBadge status={record.status} /></span></p></div><div className="form-actions">{record.deletedAt ? <button className="secondary-button" disabled={working} onClick={() => action(() => window.lawyerWorkbench.cases.restore(record.id))}><RotateCcw size={16} /> 恢复案件</button> : <><button type="button" className="ai-summary-button" disabled={working} onClick={() => setSummaryOpen(true)}><Sparkles size={16} /> 生成案件摘要</button><label className="inline-select">状态<CustomSelect aria-label="案件状态" value={record.status} disabled={working} options={CASE_STATUSES} onChange={(status) => action(() => window.lawyerWorkbench.cases.setStatus(record.id, status as CaseStatus))} /></label><button className="secondary-button" disabled={working} onClick={() => onEdit(record)}><Pencil size={16} /> 编辑</button>{record.archivedAt ? <button className="secondary-button" disabled={working} onClick={() => action(() => window.lawyerWorkbench.cases.unarchive(record.id))}><RotateCcw size={16} /> 取消归档</button> : <button className="secondary-button" disabled={working} onClick={() => action(() => window.lawyerWorkbench.cases.archive(record.id))}><Archive size={16} /> 归档</button>}<button className="danger-button" disabled={working} onClick={() => action(() => window.lawyerWorkbench.cases.remove(record.id), '将把此案件移入已删除列表，可在之后恢复。是否继续？')}><Trash2 size={16} /> 删除</button></>}</div></div>
     {summaryAvailable && !summaryOpen && <button type="button" className="summary-return-button" onClick={() => setSummaryOpen(true)}><Sparkles size={15} /> 返回刚才的摘要</button>}
     {error && <p className="form-error">{error}</p>}
-    <div className="detail-tabs"><button className={tab === 'overview' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('overview')}>概览</button><button className={tab === 'documents' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('documents')}>文书</button><button className={tab === 'evidence' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('evidence')}>证据</button><button className={tab === 'issues' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('issues')}>争议焦点</button><button className={tab === 'matrix' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('matrix')}>证据矩阵</button><button className={tab === 'tasks' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('tasks')}>任务</button>{moreTabs.length > 0 && <span className="detail-more">
-      <button type="button" className="detail-tab" aria-expanded={moreTabsOpen} aria-controls="case-detail-more-tabs" onClick={() => setMoreTabsOpen((current) => !current)}>更多 · {moreTabs.length}</button>
-      {moreTabsOpen && <span className="detail-more-menu" id="case-detail-more-tabs" role="menu">
-        {moreTabs.map((future) => <span key={future} role="menuitem" className="detail-tab future" title="将在后续模块中提供" aria-disabled="true">{future}</span>)}
+    <div className="detail-tabs"><button className={tab === 'overview' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('overview')}>概览</button><button className={tab === 'documents' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('documents')}>文书</button><button className={tab === 'evidence' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('evidence')}>证据</button><button className={tab === 'issues' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('issues')}>争议焦点</button><button className={tab === 'matrix' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('matrix')}>证据矩阵</button><button className={tab === 'tasks' ? 'detail-tab active' : 'detail-tab'} onClick={() => changeTab('tasks')}>任务</button>{moreTabs.length > 0 && <span ref={moreTabsRootRef} className="detail-more" onKeyDown={onMoreTabsKeyDown} onBlur={onMoreTabsBlur}>
+      <button ref={moreTabsTriggerRef} type="button" className="detail-tab" aria-expanded={moreTabsOpen} aria-controls="case-detail-more-tabs" onClick={toggleMoreTabs}>更多 · {moreTabs.length}</button>
+      {moreTabsOpen && <span ref={moreTabsMenuRef} className="detail-more-menu" id="case-detail-more-tabs" role="menu">
+        {moreTabs.map((future) => <span key={future} role="menuitem" tabIndex={-1} className="detail-tab future" title="将在后续模块中提供" aria-disabled="true">{future}</span>)}
       </span>}
     </span>}</div>
     {tab === 'documents'

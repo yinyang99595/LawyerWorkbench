@@ -1,4 +1,5 @@
 import { FileActions } from '../components/file-actions';
+import { IconTooltipButton } from '../components/icon-tooltip';
 import { useDirtyRegistration, useDirtySnapshot } from '../components/unsaved-changes-guard';
 import { usePageState } from '../components/page-state';
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
@@ -99,8 +100,8 @@ export function EvidencePanel({ caseId, targetId, onRecordOpened, onRecordMissin
             <span>{item.status}</span>
           </button>
           <div>
-            {item.archivedAt ? <button className="icon-button" title="取消归档" disabled={isWorking(archiveKey)} onClick={() => archive(item, false)}><RotateCcw size={16} /></button> : <button className="icon-button" title="归档" disabled={isWorking(archiveKey)} onClick={() => archive(item, true)}><Archive size={16} /></button>}
-            <button className="icon-button" title="删除证据" onClick={() => setPendingDelete(item)}><Trash2 size={16} /></button>
+            {item.archivedAt ? <IconTooltipButton className="icon-button" label="取消归档" disabled={isWorking(archiveKey)} onClick={() => archive(item, false)}><RotateCcw size={16} /></IconTooltipButton> : <IconTooltipButton className="icon-button" label="归档" disabled={isWorking(archiveKey)} onClick={() => archive(item, true)}><Archive size={16} /></IconTooltipButton>}
+            <IconTooltipButton className="icon-button" label="删除证据" onClick={() => setPendingDelete(item)}><Trash2 size={16} /></IconTooltipButton>
           </div>
         </div>;
       })}
@@ -185,7 +186,7 @@ function EvidenceFiles({ evidenceId }: { evidenceId: string }): ReactElement {
     <AsyncActionFeedback feedback={feedback} isWorking={isWorking} />
     {files.map((file) => <div className="document-row" key={file.id}>
       <span><strong title={file.originalFileName}>{file.originalFileName}</strong><small>{file.mimeType ?? '未知'} · {file.fileSize} bytes · {file.sha256.slice(0, 12)}</small></span>
-      <div><FileActions kind="evidenceFiles" id={file.id} name={file.originalFileName} feedback={showFeedback} /><button className="icon-button" title="删除附件" onClick={() => setPendingDelete(file)}><Trash2 size={16} /></button></div>
+      <div><FileActions kind="evidenceFiles" id={file.id} name={file.originalFileName} feedback={showFeedback} /><IconTooltipButton className="icon-button" label="删除附件" onClick={() => setPendingDelete(file)}><Trash2 size={16} /></IconTooltipButton></div>
     </div>)}
     {deleted.length > 0 && <section className="detail-section"><h3>已删除文件</h3>{deleted.map((file) => { const actionKey = `evidence-file:restore:${file.id}`; return <div className="document-row" key={file.id}><span><strong title={file.originalFileName}>{file.originalFileName}</strong><small>已删除 · {file.sha256.slice(0, 12)}</small></span><button className="secondary-button" disabled={isWorking(actionKey)} onClick={() => void run({ actionKey, execute: async () => { await window.lawyerWorkbench.evidenceFiles.restore(file.id); }, refresh: load, successMessage: `已恢复“${file.originalFileName}”。`, failureMessage: '恢复证据文件失败，请稍后重试。' })}><RotateCcw size={16} />{isWorking(actionKey) ? '正在恢复…' : '恢复'}</button></div>; })}</section>}
     <DangerousActionConfirmation open={Boolean(pendingDelete)} title="删除证据附件" objectName={pendingDelete?.originalFileName ?? ''} impact="附件将进入已删除文件列表，并从当前受控文件位置移入本地回收站。" recoverability="recoverable" recoveryText="可通过当前证据的已删除文件列表恢复该附件。" confirmLabel="删除附件" onCancel={() => setPendingDelete(undefined)} onConfirm={async () => { if (!pendingDelete) return; try { await window.lawyerWorkbench.evidenceFiles.remove(pendingDelete.id); } catch { throw new Error('证据附件删除失败，请稍后重试。'); } }} onCompleted={() => { const name = pendingDelete?.originalFileName ?? '证据附件'; setPendingDelete(undefined); showFeedback({ kind: 'success', message: `已将“${name}”移入已删除文件列表。` }); void load().catch(() => showFeedback({ kind: 'warning', message: '附件已删除，但列表刷新失败。' })); }} />

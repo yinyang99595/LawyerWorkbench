@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -45,7 +45,7 @@ const assistant = {
 beforeEach(() => {
   vi.clearAllMocks();
   cases.get.mockResolvedValue({ id: 'c1', caseName: '合同纠纷', caseNumber: null, caseType: '民事', status: '审理中', court: null, judge: null, filingDate: null, hearingDate: null, amount: null, description: null, notes: null, archivedAt: null, archivedFromStatus: null, createdAt: '2026-11-17T00:00:00.000Z', updatedAt: '2026-11-17T00:00:00.000Z', deletedAt: null });
-  assistant.options.mockResolvedValue({ configured: true, baseUrl: 'https://api.deepseek.com', defaultModel: 'deepseek-flash', models: [{ value: 'deepseek-flash', label: 'DeepSeek Flash' }], caseId: null, caseName: null, documents: [], evidence: [], disclaimer: 'AI 生成内容 / 草稿，需要人工审核' });
+  assistant.options.mockResolvedValue({ configured: true, provider: 'deepseek', providerLabel: 'DeepSeek', baseUrl: 'https://api.deepseek.com', defaultModel: 'deepseek-flash', models: [{ value: 'deepseek-flash', label: 'DeepSeek Flash' }], caseId: null, caseName: null, documents: [], evidence: [], disclaimer: 'AI 生成内容 / 草稿，需要人工审核' });
   assistant.history.mockResolvedValue({ threadId: null, messages: [] });
   assistant.onEvent.mockReturnValue(() => undefined);
   Object.defineProperty(window, 'lawyerWorkbench', { configurable: true, value: {
@@ -139,4 +139,121 @@ it('opens AI assistant with Ctrl+Shift+A, jumps from a citation chip to the high
 
   await userEvent.keyboard('{Control>}{Shift>}a{/Shift}{/Control}');
   await waitFor(() => expect(screen.queryByLabelText('AI 小助理')).toBeNull());
+});
+
+it('AI 后台完成：不自动打开抽屉，顶栏显示已完成，提示不含回答正文，点击“查看”才打开', async () => {
+  let emit: (event: unknown) => void = () => undefined;
+  assistant.onEvent.mockImplementation((listener: (event: unknown) => void) => { emit = listener; return () => undefined; });
+  assistant.send.mockImplementation(() => new Promise(() => undefined));
+  const { container } = render(<App />);
+  await userEvent.keyboard('{Control>}{Shift>}a{/Shift}{/Control}');
+  await screen.findByLabelText('AI 小助理');
+  const textarea = await screen.findByLabelText('向 AI 小助理提问');
+  await userEvent.type(textarea, '总结交付时间');
+  await userEvent.click(screen.getByRole('button', { name: /发送/ }));
+  await waitFor(() => expect(assistant.send).toHaveBeenCalledTimes(1));
+  const requestId = (assistant.send.mock.calls[0][0] as { requestId: string }).requestId;
+  const trigger = container.querySelector('.assistant-trigger') as HTMLButtonElement;
+  expect(trigger.getAttribute('aria-label')).toContain('正在生成');
+  expect(trigger.getAttribute('aria-busy')).toBe('true');
+  await userEvent.click(screen.getByRole('button', { name: '关闭 AI 小助理' }));
+  expect(screen.queryByLabelText('AI 小助理')).toBeNull();
+
+  const answer = '后台完成的完整回答正文不应出现在提示中-7788';
+  const completed = { id: 'ans-bg', threadId: 't1', role: 'assistant', content: answer, status: 'complete', mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, createdAt: '2026-12-31T04:00:01.000Z' };
+  assistant.history.mockResolvedValue({ threadId: 't1', messages: [completed] });
+  act(() => { emit({ requestId, type: 'complete', message: completed }); });
+  await waitFor(() => expect(trigger.getAttribute('aria-label')).toContain('已完成'));
+  const notice = container.querySelector('.assistant-background-notice') as HTMLElement;
+  expect(notice.textContent).toContain('AI 回答已完成');
+  expect(notice.textContent).not.toContain(answer);
+  expect(screen.queryByLabelText('AI 小助理')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '查看' }));
+  expect(await screen.findByLabelText('AI 小助理')).toBeTruthy();
+  expect(await screen.findByText(new RegExp(answer))).toBeTruthy();
+});
+
+it('AI 后台提示可关闭，关闭后提示占位移除但顶栏状态与简洁 role=status 保留（不含正文）', async () => {
+  let emit: (event: unknown) => void = () => undefined;
+  assistant.onEvent.mockImplementation((listener: (event: unknown) => void) => { emit = listener; return () => undefined; });
+  assistant.send.mockImplementation(() => new Promise(() => undefined));
+  assistant.history.mockResolvedValue({ threadId: null, messages: [] });
+  const { container } = render(<App />);
+  await userEvent.keyboard('{Control>}{Shift>}a{/Shift}{/Control}');
+  await screen.findByLabelText('AI 小助理');
+  await userEvent.type(await screen.findByLabelText('向 AI 小助理提问'), '后台提示关闭测试');
+  await userEvent.click(screen.getByRole('button', { name: /发送/ }));
+  await waitFor(() => expect(assistant.send).toHaveBeenCalledTimes(1));
+  const requestId = (assistant.send.mock.calls.at(-1)?.[0] as { requestId: string }).requestId;
+  await userEvent.click(screen.getByRole('button', { name: '关闭 AI 小助理' }));
+  act(() => { emit({ requestId, type: 'error', message: '网络中断' }); });
+  const notice = await waitFor(() => {
+    const element = container.querySelector('.assistant-background-notice') as HTMLElement | null;
+    expect(element).toBeTruthy();
+    return element as HTMLElement;
+  });
+  expect(notice.textContent).toContain('AI 回答生成失败');
+  await userEvent.click(screen.getByRole('button', { name: '关闭后台状态提示' }));
+  expect(container.querySelector('.assistant-background-notice')).toBeNull();
+  const trigger = container.querySelector('.assistant-trigger') as HTMLButtonElement;
+  expect(trigger.getAttribute('aria-label')).toContain('生成失败');
+  const statusRegions = Array.from(container.querySelectorAll('[role="status"]'));
+  expect(statusRegions.some((element) => element.textContent === 'AI 回答生成失败')).toBe(true);
+  expect(statusRegions.every((element) => !element.textContent?.includes('网络中断'))).toBe(true);
+});
+
+it('AI 后台失败/停止各有克制提示，且旧请求完成不能覆盖新请求状态', async () => {  for (const item of [
+    { type: 'error', message: '网络中断', phaseLabel: '生成失败', noticeText: 'AI 回答生成失败' },
+    { type: 'cancelled', phaseLabel: '已停止', noticeText: 'AI 回答已停止' }
+  ]) {
+    let emit: (event: unknown) => void = () => undefined;
+    assistant.onEvent.mockImplementation((listener: (event: unknown) => void) => { emit = listener; return () => undefined; });
+    assistant.send.mockImplementation(() => new Promise(() => undefined));
+    assistant.history.mockResolvedValue({ threadId: null, messages: [] });
+    const { container } = render(<App />);
+    await userEvent.keyboard('{Control>}{Shift>}a{/Shift}{/Control}');
+    await screen.findByLabelText('AI 小助理');
+    await userEvent.type(await screen.findByLabelText('向 AI 小助理提问'), `问题-${item.type}`);
+    await userEvent.click(screen.getByRole('button', { name: /发送/ }));
+    await waitFor(() => expect(assistant.send).toHaveBeenCalledTimes(1));
+    const requestId = (assistant.send.mock.calls[0][0] as { requestId: string }).requestId;
+    await userEvent.click(screen.getByRole('button', { name: '关闭 AI 小助理' }));
+    act(() => {
+      if (item.type === 'error') emit({ requestId, type: 'error', message: item.message });
+      else emit({ requestId, type: 'cancelled', message: { id: 'stop', threadId: 't1', role: 'assistant', content: '部分', status: 'stopped', mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, createdAt: '2026-12-31T04:00:01.000Z' } });
+    });
+    const trigger = container.querySelector('.assistant-trigger') as HTMLButtonElement;
+    await waitFor(() => expect(trigger.getAttribute('aria-label')).toContain(item.phaseLabel));
+    const notice = container.querySelector('.assistant-background-notice') as HTMLElement;
+    expect(notice.textContent).toContain(item.noticeText);
+    cleanup();
+    vi.clearAllMocks();
+    assistant.options.mockResolvedValue({ configured: true, provider: 'deepseek', providerLabel: 'DeepSeek', baseUrl: 'https://api.deepseek.com', defaultModel: 'deepseek-flash', models: [{ value: 'deepseek-flash', label: 'DeepSeek Flash' }], caseId: null, caseName: null, documents: [], evidence: [], disclaimer: 'AI 生成内容 / 草稿，需要人工审核' });
+    assistant.onEvent.mockReturnValue(() => undefined);
+  }
+
+  // 旧请求完成事件不得覆盖新请求状态。
+  let emit: (event: unknown) => void = () => undefined;
+  assistant.onEvent.mockImplementation((listener: (event: unknown) => void) => { emit = listener; return () => undefined; });
+  assistant.send.mockImplementation(() => new Promise(() => undefined));
+  assistant.history.mockResolvedValue({ threadId: null, messages: [] });
+  const { container } = render(<App />);
+  await userEvent.keyboard('{Control>}{Shift>}a{/Shift}{/Control}');
+  await screen.findByLabelText('AI 小助理');
+  const textarea = await screen.findByLabelText('向 AI 小助理提问');
+  await userEvent.type(textarea, '第一个问题');
+  await userEvent.click(screen.getByRole('button', { name: /发送/ }));
+  await waitFor(() => expect(assistant.send).toHaveBeenCalledTimes(1));
+  const firstId = (assistant.send.mock.calls[0][0] as { requestId: string }).requestId;
+  act(() => { emit({ requestId: firstId, type: 'cancelled', message: { id: 'stop-0', threadId: 't1', role: 'assistant', content: '部分', status: 'stopped', mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, createdAt: '2026-12-31T04:00:01.000Z' } }); });
+  await waitFor(() => expect(screen.getByRole('button', { name: /发送/ })).toBeTruthy());
+  await userEvent.click(screen.getByRole('button', { name: /发送/ }));
+  await waitFor(() => expect(assistant.send).toHaveBeenCalledTimes(2));
+  const secondId = (assistant.send.mock.calls[1][0] as { requestId: string }).requestId;
+  const trigger = container.querySelector('.assistant-trigger') as HTMLButtonElement;
+  expect(secondId).not.toBe(firstId);
+  expect(trigger.getAttribute('aria-label')).toContain('正在生成');
+  act(() => { emit({ requestId: firstId, type: 'complete', message: { id: 'old', threadId: 't1', role: 'assistant', content: '旧回答', status: 'complete', mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, createdAt: '2026-12-31T04:00:01.000Z' } }); });
+  expect(trigger.getAttribute('aria-label')).toContain('正在生成');
+  expect(container.querySelector('.assistant-background-notice')).toBeNull();
 });

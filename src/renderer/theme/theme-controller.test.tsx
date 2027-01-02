@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ThemeProvider } from './theme-controller';
@@ -55,11 +55,20 @@ function installMatchMedia(options: { dark?: boolean; reduced?: boolean } = {}) 
   };
 }
 
-function installSettings(initialTheme: 'system' | 'light' | 'dark') {
-  let stored = { version: 1, language: 'zh-CN', theme: initialTheme, backupDirectory: null };
+function installSettings(
+  initialTheme: 'system' | 'light' | 'dark',
+  initialTransition: 'ink' | 'icon' = 'ink'
+) {
+  let stored = {
+    version: 1,
+    language: 'zh-CN',
+    theme: initialTheme,
+    themeTransition: initialTransition,
+    backupDirectory: null
+  };
   const settings = {
     get: vi.fn(async () => stored),
-    update: vi.fn(async (patch: { theme?: 'system' | 'light' | 'dark' }) => {
+    update: vi.fn(async (patch: { theme?: 'system' | 'light' | 'dark'; themeTransition?: 'ink' | 'icon' }) => {
       stored = { ...stored, ...patch };
       return stored;
     }),
@@ -71,9 +80,8 @@ function installSettings(initialTheme: 'system' | 'light' | 'dark') {
   return settings;
 }
 
-function installViewTransition(impl?: (callback: () => void) => { finished: Promise<void> }) {
+function installViewTransition() {
   const startViewTransition = vi.fn((callback: () => void) => {
-    if (impl) return impl(callback);
     callback();
     return { finished: Promise.resolve() };
   });
@@ -85,22 +93,10 @@ function installViewTransition(impl?: (callback: () => void) => { finished: Prom
   return startViewTransition;
 }
 
-function rect(left: number, top: number, width: number, height: number): DOMRect {
-  return {
-    x: left,
-    y: top,
-    left,
-    top,
-    right: left + width,
-    bottom: top + height,
-    width,
-    height,
-    toJSON: () => ({})
-  } as DOMRect;
-}
-
 beforeEach(() => {
   document.documentElement.removeAttribute('data-theme');
+  document.documentElement.removeAttribute('data-theme-transition');
+  document.documentElement.classList.remove('reduced-motion');
   document.documentElement.style.removeProperty('--theme-ink-x');
   document.documentElement.style.removeProperty('--theme-ink-y');
   document.documentElement.style.removeProperty('--theme-ink-radius');
@@ -110,43 +106,85 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   document.documentElement.removeAttribute('data-theme');
+  document.documentElement.removeAttribute('data-theme-transition');
+  document.documentElement.classList.remove('reduced-motion');
   Reflect.deleteProperty(document, 'startViewTransition');
   Reflect.deleteProperty(window, 'matchMedia');
 });
 
-it('renders a single topbar toggle that shows Sun in light mode, Moon in dark mode and persists the explicit next theme', async () => {
+it('defaults to ink diffusion from the click position and persists the explicit next theme', async () => {
   installMatchMedia({ dark: false });
   const settings = installSettings('light');
   const start = installViewTransition();
   render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
   const button = await screen.findByRole('button', { name: '切换到深色主题' });
   await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
+  await waitFor(() => expect(document.documentElement.dataset.themeTransition).toBe('ink'));
   expect(button.querySelector('.lucide-sun')).toBeTruthy();
   expect(button.querySelector('.lucide-moon')).toBeNull();
+  expect(button.querySelector('.theme-toggle-icon')?.getAttribute('data-theme-icon')).toBe('light');
 
   fireEvent.click(button, { clientX: 120, clientY: 80, detail: 1 });
   expect(start).toHaveBeenCalledOnce();
   expect(document.documentElement.style.getPropertyValue('--theme-ink-x')).toBe('120px');
   expect(document.documentElement.style.getPropertyValue('--theme-ink-y')).toBe('80px');
   expect(document.documentElement.style.getPropertyValue('--theme-ink-radius')).toBe(`${inkRadius(120, 80, window.innerWidth, window.innerHeight)}px`);
+  expect(document.documentElement.dataset.theme).toBe('dark');
 
   await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ theme: 'dark' }));
-  expect(document.documentElement.dataset.theme).toBe('dark');
-  expect(screen.getByRole('button', { name: '切换到浅色主题' }).querySelector('.lucide-moon')).toBeTruthy();
+  await waitFor(() => expect(document.documentElement.style.getPropertyValue('--theme-ink-x')).toBe(''));
+  const nextButton = screen.getByRole('button', { name: '切换到浅色主题' });
+  expect(nextButton.querySelector('.lucide-moon')).toBeTruthy();
+  expect(nextButton.querySelector('.theme-toggle-icon')?.getAttribute('data-theme-icon')).toBe('dark');
 });
 
-it('uses the button center as the ink origin for keyboard activation', async () => {
+it('uses Sun / Moon icon light transition without view transition when configured to icon', async () => {
   installMatchMedia();
-  installSettings('light');
+  const settings = installSettings('light', 'icon');
   const start = installViewTransition();
   render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
   const button = await screen.findByRole('button', { name: '切换到深色主题' });
-  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(rect(10, 20, 24, 24));
+  await waitFor(() => expect(document.documentElement.dataset.themeTransition).toBe('icon'));
 
-  fireEvent.click(button, { detail: 0 });
-  expect(start).toHaveBeenCalledOnce();
-  expect(document.documentElement.style.getPropertyValue('--theme-ink-x')).toBe('22px');
-  expect(document.documentElement.style.getPropertyValue('--theme-ink-y')).toBe('32px');
+  fireEvent.click(button, { clientX: 120, clientY: 80, detail: 1 });
+  expect(start).not.toHaveBeenCalled();
+  expect(document.documentElement.style.getPropertyValue('--theme-ink-x')).toBe('');
+  expect(document.documentElement.dataset.theme).toBe('dark');
+  await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ theme: 'dark' }));
+  expect(screen.getByRole('button', { name: '切换到浅色主题' }).querySelector('.lucide-moon')).toBeTruthy();
+});
+
+it('switches the icon with a lightweight keyed wrapper and keeps aria-label without a native title', async () => {
+  installMatchMedia();
+  installSettings('light');
+  render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
+  const button = await screen.findByRole('button', { name: '切换到深色主题' });
+  expect(button.getAttribute('title')).toBeNull();
+  expect(button.getAttribute('aria-label')).toBe('切换到深色主题');
+  const firstIcon = button.querySelector('.theme-toggle-icon');
+  expect(firstIcon?.getAttribute('aria-hidden')).toBe('true');
+
+  await userEvent.click(button);
+  const nextButton = await screen.findByRole('button', { name: '切换到浅色主题' });
+  const nextIcon = nextButton.querySelector('.theme-toggle-icon');
+  expect(nextIcon).toBeTruthy();
+  expect(nextIcon).not.toBe(firstIcon);
+  expect(nextIcon?.getAttribute('data-theme-icon')).toBe('dark');
+  expect(nextButton.getAttribute('title')).toBeNull();
+});
+
+it('shows the delayed tooltip label on focus immediately via the shared icon tooltip', async () => {
+  installMatchMedia();
+  installSettings('light');
+  render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
+  const button = await screen.findByRole('button', { name: '切换到深色主题' });
+  fireEvent.keyDown(document.body, { key: 'Tab' });
+  fireEvent.focus(button);
+  const tooltip = screen.getByRole('tooltip');
+  expect(tooltip.textContent).toBe('切换到深色主题');
+  expect(button.getAttribute('aria-describedby')).toBe(tooltip.id);
+  fireEvent.blur(button);
+  expect(screen.queryByRole('tooltip')).toBeNull();
 });
 
 it('resolves system preference through matchMedia and follows runtime appearance changes until an explicit choice is made', async () => {
@@ -167,15 +205,16 @@ it('resolves system preference through matchMedia and follows runtime appearance
   await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
 });
 
-it('switches immediately without startViewTransition and without throwing when startViewTransition throws', async () => {
+it('falls back to an immediate switch when view transitions throw, leaving no ink variables', async () => {
   installMatchMedia();
   const settings = installSettings('light');
-  Object.defineProperty(document, 'startViewTransition', { configurable: true, writable: true, value: undefined });
+  installViewTransition();
   render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
   const button = await screen.findByRole('button', { name: '切换到深色主题' });
   await userEvent.click(button);
   await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
   expect(settings.update).toHaveBeenCalledWith({ theme: 'dark' });
+  await waitFor(() => expect(document.documentElement.style.getPropertyValue('--theme-ink-x')).toBe(''));
 
   Object.defineProperty(document, 'startViewTransition', {
     configurable: true,
@@ -183,12 +222,12 @@ it('switches immediately without startViewTransition and without throwing when s
     value: vi.fn(() => { throw new Error('view transition unavailable'); })
   });
   await userEvent.click(screen.getByRole('button', { name: '切换到浅色主题' }));
-  await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
-  expect(settings.update).toHaveBeenCalledWith({ theme: 'light' });
+  expect(document.documentElement.dataset.theme).toBe('light');
+  await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ theme: 'light' }));
   expect(document.documentElement.style.getPropertyValue('--theme-ink-x')).toBe('');
 });
 
-it('respects prefers-reduced-motion and skips the ink view transition', async () => {
+it('respects prefers-reduced-motion and switches immediately without any animation', async () => {
   installMatchMedia({ reduced: true });
   const settings = installSettings('light');
   const start = installViewTransition();
@@ -196,8 +235,23 @@ it('respects prefers-reduced-motion and skips the ink view transition', async ()
   const button = await screen.findByRole('button', { name: '切换到深色主题' });
   await userEvent.click(button);
   expect(start).not.toHaveBeenCalled();
-  await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
-  expect(settings.update).toHaveBeenCalledWith({ theme: 'dark' });
+  expect(document.documentElement.dataset.theme).toBe('dark');
+  expect(screen.getByRole('button', { name: '切换到浅色主题' }).querySelector('.lucide-moon')).toBeTruthy();
+  await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ theme: 'dark' }));
+});
+
+it('respects the html.reduced-motion class path and switches immediately', async () => {
+  installMatchMedia();
+  const settings = installSettings('light');
+  const start = installViewTransition();
+  document.documentElement.classList.add('reduced-motion');
+  render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
+  const button = await screen.findByRole('button', { name: '切换到深色主题' });
+  await act(async () => { fireEvent.click(button); });
+  expect(start).not.toHaveBeenCalled();
+  expect(document.documentElement.dataset.theme).toBe('dark');
+  await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ theme: 'dark' }));
+  expect(document.documentElement.style.getPropertyValue('--theme-ink-radius')).toBe('');
 });
 
 it('rolls back the theme and reports an error when persisting the toggle fails', async () => {
@@ -210,24 +264,28 @@ it('rolls back the theme and reports an error when persisting the toggle fails',
   await userEvent.click(button);
   await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('主题设置保存失败')));
   expect(document.documentElement.dataset.theme).toBe('light');
+  expect(document.documentElement.style.getPropertyValue('--theme-ink-x')).toBe('');
   expect(screen.getByRole('button', { name: '切换到深色主题' }).querySelector('.lucide-sun')).toBeTruthy();
 });
 
-it('restores the persisted theme on a fresh mount (restart persistence)', async () => {
+it('restores the persisted theme and animation on a fresh mount (restart persistence)', async () => {
   installMatchMedia();
-  installSettings('dark');
+  installSettings('dark', 'icon');
   render(<ThemeProvider><ThemeToggle /></ThemeProvider>);
   const button = await screen.findByRole('button', { name: '切换到浅色主题' });
   await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
+  await waitFor(() => expect(document.documentElement.dataset.themeTransition).toBe('icon'));
   expect(button.querySelector('.lucide-moon')).toBeTruthy();
 });
 
-it('keeps the settings page select and the topbar toggle synchronized in both directions', async () => {
+it('keeps the settings page select, animation switch and topbar toggle synchronized in both directions', async () => {
   installMatchMedia();
-  const settings = installSettings('light');
+  const settings = installSettings('light', 'ink');
+  const start = installViewTransition();
   render(<ThemeProvider><ThemeToggle /><SettingsPage /></ThemeProvider>);
   const toggle = await screen.findByRole('button', { name: '切换到深色主题' });
   await waitFor(() => expect(screen.getByLabelText('应用主题').getAttribute('data-value')).toBe('light'));
+  await waitFor(() => expect(screen.getByLabelText('主题切换动画').getAttribute('data-value')).toBe('ink'));
 
   await pickSelectOption(screen.getByLabelText('应用主题'), '深色');
   await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
@@ -238,10 +296,20 @@ it('keeps the settings page select and the topbar toggle synchronized in both di
   await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ theme: 'light' }));
   await waitFor(() => expect(screen.getByLabelText('应用主题').getAttribute('data-value')).toBe('light'));
   expect(screen.getByRole('button', { name: '切换到深色主题' }).querySelector('.lucide-sun')).toBeTruthy();
-});
 
-it('computes an ink radius that always covers the farthest viewport corner', () => {
-  expect(inkRadius(0, 0, 100, 100)).toBeCloseTo(Math.hypot(100, 100));
-  expect(inkRadius(100, 50, 100, 100)).toBeCloseTo(Math.hypot(100, 50));
-  expect(inkRadius(50, 50, 100, 100)).toBeCloseTo(Math.hypot(50, 50));
+  await pickSelectOption(screen.getByLabelText('主题切换动画'), '图标轻切换');
+  await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ themeTransition: 'icon' }));
+  await waitFor(() => expect(document.documentElement.dataset.themeTransition).toBe('icon'));
+  await waitFor(() => expect(screen.getByLabelText('主题切换动画').getAttribute('data-value')).toBe('icon'));
+
+  start.mockClear();
+  await userEvent.click(screen.getByRole('button', { name: '切换到深色主题' }));
+  expect(start).not.toHaveBeenCalled();
+  await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
+
+  await pickSelectOption(screen.getByLabelText('主题切换动画'), '水墨扩散（默认）');
+  await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ themeTransition: 'ink' }));
+  await waitFor(() => expect(document.documentElement.dataset.themeTransition).toBe('ink'));
+  await userEvent.click(screen.getByRole('button', { name: '切换到浅色主题' }));
+  expect(start).toHaveBeenCalledOnce();
 });

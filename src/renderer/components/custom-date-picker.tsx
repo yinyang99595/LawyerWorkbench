@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, Minus, Plus, X } from 'lucide-react';
+import { IconTooltipButton } from './icon-tooltip';
 
 export type CustomDatePickerMode = 'date' | 'datetime';
 export type CustomDatePickerSize = 'md' | 'sm';
@@ -792,9 +793,9 @@ export function CustomDatePicker({
           <div className="custom-date-header">
             {view === 'days' ? (
               <>
-                <button type="button" className="custom-date-nav" aria-label="上个月" title="上个月" onClick={() => changeMonth(-1)}>
+                <IconTooltipButton className="custom-date-nav" label="上个月" onClick={() => changeMonth(-1)}>
                   <ChevronLeft aria-hidden="true" />
-                </button>
+                </IconTooltipButton>
                 <button
                   type="button"
                   className="custom-date-title"
@@ -803,15 +804,15 @@ export function CustomDatePicker({
                 >
                   {viewYear}年{viewMonth}月
                 </button>
-                <button type="button" className="custom-date-nav" aria-label="下个月" title="下个月" onClick={() => changeMonth(1)}>
+                <IconTooltipButton className="custom-date-nav" label="下个月" onClick={() => changeMonth(1)}>
                   <ChevronRight aria-hidden="true" />
-                </button>
+                </IconTooltipButton>
               </>
             ) : (
               <>
-                <button type="button" className="custom-date-nav" aria-label="上一年" title="上一年" onClick={() => setQuickYear(quickYear - 1)}>
+                <IconTooltipButton className="custom-date-nav" label="上一年" onClick={() => setQuickYear(quickYear - 1)}>
                   <ChevronLeft aria-hidden="true" />
-                </button>
+                </IconTooltipButton>
                 <button
                   type="button"
                   className="custom-date-title"
@@ -820,9 +821,9 @@ export function CustomDatePicker({
                 >
                   {quickYear}年
                 </button>
-                <button type="button" className="custom-date-nav" aria-label="下一年" title="下一年" onClick={() => setQuickYear(quickYear + 1)}>
+                <IconTooltipButton className="custom-date-nav" label="下一年" onClick={() => setQuickYear(quickYear + 1)}>
                   <ChevronRight aria-hidden="true" />
-                </button>
+                </IconTooltipButton>
               </>
             )}
           </div>
