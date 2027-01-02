@@ -57,18 +57,20 @@ function installMatchMedia(options: { dark?: boolean; reduced?: boolean } = {}) 
 
 function installSettings(
   initialTheme: 'system' | 'light' | 'dark',
-  initialTransition: 'ink' | 'icon' = 'ink'
+  initialTransition: 'ink' | 'icon' = 'ink',
+  initialTitleMaterial: 'silver' | 'blue' | 'amber' | 'pearl' | 'off' = 'silver'
 ) {
   let stored = {
     version: 1,
     language: 'zh-CN',
     theme: initialTheme,
     themeTransition: initialTransition,
+    titleMaterial: initialTitleMaterial,
     backupDirectory: null
   };
   const settings = {
     get: vi.fn(async () => stored),
-    update: vi.fn(async (patch: { theme?: 'system' | 'light' | 'dark'; themeTransition?: 'ink' | 'icon' }) => {
+    update: vi.fn(async (patch: { theme?: 'system' | 'light' | 'dark'; themeTransition?: 'ink' | 'icon'; titleMaterial?: 'silver' | 'blue' | 'amber' | 'pearl' | 'off' }) => {
       stored = { ...stored, ...patch };
       return stored;
     }),
@@ -312,4 +314,37 @@ it('keeps the settings page select, animation switch and topbar toggle synchroni
   await waitFor(() => expect(document.documentElement.dataset.themeTransition).toBe('ink'));
   await userEvent.click(screen.getByRole('button', { name: '切换到浅色主题' }));
   expect(start).toHaveBeenCalledOnce();
+});
+
+it('标题材质默认银色、旧配置缺省兼容，即选即存并在重启后恢复；保存失败回滚到上一材质', async () => {
+  installMatchMedia();
+  // 旧配置缺少 titleMaterial 字段时回退银色默认。
+  const settings = installSettings('light', 'ink', 'silver');
+  settings.get.mockResolvedValueOnce({ version: 1, language: 'zh-CN', theme: 'light', themeTransition: 'ink', backupDirectory: null } as never);
+  const first = render(<ThemeProvider><SettingsPage /></ThemeProvider>);
+  await waitFor(() => expect(document.documentElement.dataset.titleMaterial).toBe('silver'));
+  const select = await screen.findByLabelText('液态金属标题材质');
+  expect(select.getAttribute('data-value')).toBe('silver');
+
+  await pickSelectOption(select, '蓝色');
+  await waitFor(() => expect(settings.update).toHaveBeenCalledWith({ titleMaterial: 'blue' }));
+  expect(document.documentElement.dataset.titleMaterial).toBe('blue');
+  expect(await screen.findByText('标题材质已设为蓝色。')).toBeTruthy();
+
+  // 模拟重启：重新挂载后从 settings.get 读取持久化材质。
+  first.unmount();
+  render(<ThemeProvider><SettingsPage /></ThemeProvider>);
+  await waitFor(() => expect(document.documentElement.dataset.titleMaterial).toBe('blue'));
+  expect(screen.getByLabelText('液态金属标题材质').getAttribute('data-value')).toBe('blue');
+
+  // 保存失败：即时显示错误并回滚到蓝色，界面与 html 属性保持一致。
+  settings.update.mockRejectedValueOnce(new Error('disk protected'));
+  await pickSelectOption(screen.getByLabelText('液态金属标题材质'), '关闭');
+  expect(await screen.findByText('标题材质设置保存失败，请稍后重试。')).toBeTruthy();
+  expect(document.documentElement.dataset.titleMaterial).toBe('blue');
+  expect(screen.getByLabelText('液态金属标题材质').getAttribute('data-value')).toBe('blue');
+
+  await pickSelectOption(screen.getByLabelText('液态金属标题材质'), '关闭');
+  await waitFor(() => expect(document.documentElement.dataset.titleMaterial).toBe('off'));
+  expect(await screen.findByText('标题材质已关闭，标题恢复为普通文字。')).toBeTruthy();
 });

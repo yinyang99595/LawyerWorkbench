@@ -58,18 +58,21 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it('focuses with Ctrl+K and handles Escape in two steps', async () => {
+it('Ctrl+K 展开搜索胶囊并聚焦，Esc 收起并归还焦点；入口上再次 Esc 返回上一页', async () => {
   render(<App />);
-  const input = await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
+  expect(await screen.findByRole('button', { name: /全局搜索/ })).toBeTruthy();
+  expect(screen.queryByPlaceholderText('搜索案件、客户、文书、证据或争议焦点')).toBeNull();
   await userEvent.keyboard('{Control>}k{/Control}');
+  const input = await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
   expect(document.activeElement).toBe(input);
   await userEvent.type(input, '银行');
   await userEvent.keyboard('{Enter}');
   expect(await screen.findByTestId('search-view')).toBeTruthy();
 
   await userEvent.keyboard('{Escape}');
-  expect((input as HTMLInputElement).value).toBe('');
-  expect(document.activeElement).toBe(input);
+  expect(screen.queryByPlaceholderText('搜索案件、客户、文书、证据或争议焦点')).toBeNull();
+  const trigger = screen.getByRole('button', { name: /全局搜索/ });
+  expect(document.activeElement).toBe(trigger);
   expect(screen.getByTestId('search-view')).toBeTruthy();
 
   await userEvent.keyboard('{Escape}');
@@ -79,6 +82,7 @@ it('focuses with Ctrl+K and handles Escape in two steps', async () => {
 
 it('opens the case detail using the requested search workspace tab', async () => {
   render(<App />);
+  await userEvent.click(await screen.findByRole('button', { name: /全局搜索/ }));
   const input = await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
   await userEvent.type(input, '银行');
   await userEvent.keyboard('{Enter}');
@@ -104,7 +108,8 @@ it('guards main navigation and search navigation when a case draft is dirty', as
   await userEvent.click(screen.getByRole('button', { name: '工作台' }));
   await userEvent.click(await screen.findByTestId('dashboard'));
   await userEvent.type(screen.getByLabelText('案件草稿'), '搜索前草稿');
-  const search = screen.getByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
+  await userEvent.click(screen.getByRole('button', { name: /全局搜索/ }));
+  const search = await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
   await userEvent.type(search, '银行');
   await userEvent.keyboard('{Enter}');
   expect(await screen.findByRole('dialog', { name: '未保存的修改' })).toBeTruthy();
@@ -157,7 +162,7 @@ it('AI 后台完成：不自动打开抽屉，顶栏显示已完成，提示不�
   expect(trigger.getAttribute('aria-label')).toContain('正在生成');
   expect(trigger.getAttribute('aria-busy')).toBe('true');
   await userEvent.click(screen.getByRole('button', { name: '关闭 AI 小助理' }));
-  expect(screen.queryByLabelText('AI 小助理')).toBeNull();
+  await waitFor(() => expect(screen.queryByLabelText('AI 小助理')).toBeNull());
 
   const answer = '后台完成的完整回答正文不应出现在提示中-7788';
   const completed = { id: 'ans-bg', threadId: 't1', role: 'assistant', content: answer, status: 'complete', mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, createdAt: '2026-12-31T04:00:01.000Z' };
@@ -256,4 +261,40 @@ it('AI 后台失败/停止各有克制提示，且旧请求完成不能覆盖新
   act(() => { emit({ requestId: firstId, type: 'complete', message: { id: 'old', threadId: 't1', role: 'assistant', content: '旧回答', status: 'complete', mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, createdAt: '2026-12-31T04:00:01.000Z' } }); });
   expect(trigger.getAttribute('aria-label')).toContain('正在生成');
   expect(container.querySelector('.assistant-background-notice')).toBeNull();
+});
+
+it('关闭 AI 小助理后焦点归还真正打开它的元素（失联时回退顶栏按钮），且模态确认框存在时 Ctrl+Shift+A 不叠开', async () => {
+  const { container } = render(<App />);
+  const opener = await screen.findByRole('button', { name: '客户' });
+  opener.focus();
+  expect(document.activeElement).toBe(opener);
+  await userEvent.keyboard('{Control>}{Shift>}a{/Shift}{/Control}');
+  await screen.findByLabelText('AI 小助理');
+  const textarea = await screen.findByLabelText('向 AI 小助理提问');
+  await waitFor(() => expect(document.activeElement).toBe(textarea));
+
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('false'));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  await waitFor(() => expect(screen.queryByLabelText('AI 小助理')).toBeNull());
+
+  // 顶栏按钮打开 → 关闭后回到顶栏按钮。
+  const trigger = container.querySelector('.assistant-trigger') as HTMLButtonElement;
+  await userEvent.click(trigger);
+  await screen.findByLabelText('AI 小助理');
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('向 AI 小助理提问')));
+  await userEvent.click(screen.getByRole('button', { name: '关闭 AI 小助理' }));
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  await waitFor(() => expect(screen.queryByLabelText('AI 小助理')).toBeNull());
+
+  // 存在模态确认框时全局快捷键不把抽屉叠开。
+  const modal = document.createElement('div');
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.innerHTML = '<button type="button">模态按钮</button>';
+  document.body.appendChild(modal);
+  await userEvent.keyboard('{Control>}{Shift>}a{/Shift}{/Control}');
+  expect(container.querySelector('.assistant-drawer')).toBeNull();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  modal.remove();
 });

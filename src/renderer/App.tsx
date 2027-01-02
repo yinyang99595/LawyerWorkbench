@@ -55,6 +55,13 @@ function AppContent(): ReactElement {
   const [quickRecord, setQuickRecord] = useState<{ initialCaseId: string }>();
   const [recordToast, setRecordToast] = useState<{ taskId: string; caseId: string | null; caseName: string | null; title: string }>();
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantOpenTick, setAssistantOpenTick] = useState(0);
+  const [assistantOpenFocus, setAssistantOpenFocus] = useState<'input' | 'answer'>('input');
+  const assistantOpenRef = useRef(false);
+  assistantOpenRef.current = assistantOpen;
+  const assistantOpenerRef = useRef<HTMLElement | null>(null);
+  const assistantTriggerRef = useRef<HTMLButtonElement>(null);
+  const assistantClosedByNavigationRef = useRef(false);
   const [assistantReader, setAssistantReader] = useState<{ document: DocumentRecord; caseId: string; excerpt: string; key: string }>();
   const [assistantReturnTick, setAssistantReturnTick] = useState(0);
   const [assistantSourceNotice, setAssistantSourceNotice] = useState<string>();
@@ -68,6 +75,11 @@ function AppContent(): ReactElement {
   const [resultQuery, setResultQuery] = useState('');
   const [searchItems, setSearchItems] = useState<SearchNavigationItem[]>([]);
   const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const searchExpandedRef = useRef(false);
+  searchExpandedRef.current = searchExpanded;
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const restoreSearchFocusRef = useRef(false);
   const searchDebounceRef = useRef<number | undefined>(undefined);
   const [assistantStatus, setAssistantStatus] = useState<AssistantRunStatus>({ phase: 'idle' });
   const [assistantNoticeDismissed, setAssistantNoticeDismissed] = useState(false);
@@ -185,6 +197,7 @@ function AppContent(): ReactElement {
     setCaseSearch('');
   });
   const openSettingsSection = (section: 'ai' | 'rules') => {
+    assistantClosedByNavigationRef.current = true;
     setAssistantOpen(false);
     setSettingsFocus(section);
     setSettingsFocusTick((value) => value + 1);
@@ -212,6 +225,55 @@ function AppContent(): ReactElement {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { requestNavigation } = useUnsavedChangesNavigation();
   const { dirtyCount, savingCount } = useUnsavedChangesStatus();
+
+  const expandSearch = useCallback(() => {
+    setSearchExpanded(true);
+  }, []);
+  const collapseSearch = useCallback(() => {
+    restoreSearchFocusRef.current = true;
+    setSearchExpanded(false);
+  }, []);
+  useEffect(() => {
+    if (searchExpanded) {
+      searchInputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (restoreSearchFocusRef.current) {
+      restoreSearchFocusRef.current = false;
+      searchTriggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [searchExpanded]);
+
+  const openAssistant = useCallback((focus: 'input' | 'answer') => {
+    if (!assistantOpenRef.current) {
+      const active = document.activeElement;
+      assistantOpenerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    }
+    assistantClosedByNavigationRef.current = false;
+    setAssistantOpenFocus(focus);
+    setAssistantOpenTick((value) => value + 1);
+    setAssistantOpen(true);
+  }, []);
+  const closeAssistant = useCallback(() => setAssistantOpen(false), []);
+  const toggleAssistant = useCallback(() => {
+    if (assistantOpenRef.current) setAssistantOpen(false);
+    else openAssistant('input');
+  }, [openAssistant]);
+  const assistantWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (assistantOpen) { assistantWasOpenRef.current = true; return; }
+    if (!assistantWasOpenRef.current) return;
+    assistantWasOpenRef.current = false;
+    const opener = assistantOpenerRef.current;
+    assistantOpenerRef.current = null;
+    const suppressed = assistantClosedByNavigationRef.current;
+    assistantClosedByNavigationRef.current = false;
+    if (suppressed) return;
+    const target = opener && opener.isConnected && typeof opener.focus === 'function'
+      ? opener
+      : assistantTriggerRef.current;
+    target?.focus({ preventScroll: true });
+  }, [assistantOpen]);
 
   useEffect(() => {
     if (!window.lawyerWorkbench) { setStartupError('当前页面未连接桌面应用。本地工作区仅可通过已安装的桌面端访问。'); return; }
@@ -415,6 +477,10 @@ function AppContent(): ReactElement {
   useShortcuts({
     search: () => {
       if (composing.current) return;
+      if (!searchExpandedRef.current) {
+        expandSearch();
+        return;
+      }
       searchInputRef.current?.focus(); searchInputRef.current?.select();
     },
     back: () => {
@@ -480,30 +546,26 @@ function AppContent(): ReactElement {
       return;
     }
     if (event.key !== 'Escape') return;
+    // Esc 收起搜索胶囊并把焦点还给入口；保留当前查询文本与结果页，便于再次展开继续。
     event.preventDefault();
-    if (caseSearch) {
-      cancelSearchDebounce();
-      setCaseSearch('');
-      setSearchActiveIndex(-1);
-      if (view === 'search') setResultQuery('');
-      return;
-    }
-    if (view === 'search') back();
-    searchInputRef.current?.blur();
+    event.stopPropagation();
+    collapseSearch();
   };
 
-  // AI 小助理全局快捷键：Ctrl+Shift+A 打开/收起右侧抽屉；输入法组词期间不触发。
+  // AI 小助理全局快捷键：Ctrl+Shift+A 打开/收起右侧抽屉；输入法组词期间或模态确认框打开时不触发。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'a') {
         event.preventDefault();
-        setAssistantOpen((current) => !current);
+        if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
+        if (assistantOpenRef.current) setAssistantOpen(false);
+        else openAssistant('input');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [openAssistant]);
 
   const navItems: SidebarNavItem[] = [
     { id: 'dashboard', label: '工作台', active: view === 'dashboard', onActivate: () => switchModule('dashboard') },
@@ -538,31 +600,54 @@ function AppContent(): ReactElement {
     return () => window.clearTimeout(timer);
   }, [assistantOpen, assistantNoticeText, assistantNoticeDismissed, assistantStatus.phase]);
 
-  return <ErrorBoundary><div className="application-shell"><SidebarNav items={navItems} footerItems={footerNavItems} />
-    <section className="workspace"><header className="topbar"><form className="global-search" onSubmit={submitSearch}>
-      <Search size={18} aria-hidden="true" />
-      <input
-        ref={searchInputRef}
-        maxLength={200}
-        autoComplete="off"
+  return <ErrorBoundary><div className="application-shell"><div className="app-backdrop" aria-hidden="true" /><SidebarNav items={navItems} footerItems={footerNavItems} />
+    <section className="workspace"><header className="topbar"><div className={searchExpanded ? 'global-search-slot expanded' : 'global-search-slot'}>
+      {!searchExpanded && <button
+        ref={searchTriggerRef}
+        type="button"
+        className="global-search-trigger"
         aria-label="全局搜索案件、客户、文书、证据、争议焦点、任务和日程"
-        aria-autocomplete="list"
-        aria-activedescendant={activeSearchItem?.id}
-        onCompositionStart={() => { composing.current = true; }}
-        onCompositionEnd={(event) => {
-          composing.current = false;
-          if (view === 'search') scheduleSearchQuery(event.currentTarget.value);
+        aria-expanded={false}
+        aria-controls="global-search-input"
+        aria-keyshortcuts="Control+K"
+        onClick={expandSearch}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && view === 'search') {
+            event.preventDefault();
+            back();
+          }
         }}
-        value={caseSearch}
-        onChange={(event) => {
-          setCaseSearch(event.target.value);
-          if (!composing.current && view === 'search') scheduleSearchQuery(event.target.value);
-        }}
-        onKeyDown={handleSearchEscape}
-        placeholder="搜索案件、客户、文书、证据或争议焦点"
-      />
-      <kbd>Ctrl K</kbd>
-    </form><QuickMenu create={quick} /><button type="button" className={assistantOpen ? 'assistant-trigger active' : 'assistant-trigger'} aria-expanded={assistantOpen} aria-controls="assistant-drawer" aria-keyshortcuts="Control+Shift+A" aria-busy={assistantStatus.phase === 'generating' || undefined} aria-label={`${assistantPhaseLabel ? `AI 小助理，${assistantPhaseLabel}` : 'AI 小助理'}（Ctrl+Shift+A）`} title={`AI 小助理（Ctrl+Shift+A）${assistantPhaseLabel ? ` · ${assistantPhaseLabel}` : ''}`} onClick={() => setAssistantOpen((current) => !current)}><Sparkles size={16} aria-hidden="true" /> AI 小助理<span className="assistant-trigger-status" data-phase={assistantStatus.phase} aria-hidden="true" /><kbd>Ctrl Shift A</kbd></button>
+      >
+        <Search size={18} aria-hidden="true" />
+        <span className="global-search-placeholder" aria-hidden="true">搜索案件、客户、文书、证据或争议焦点</span>
+        <kbd aria-hidden="true">Ctrl K</kbd>
+      </button>}
+      {searchExpanded && <form className="global-search expanded" role="search" onSubmit={submitSearch}>
+        <Search size={18} aria-hidden="true" />
+        <input
+          id="global-search-input"
+          ref={searchInputRef}
+          maxLength={200}
+          autoComplete="off"
+          aria-label="全局搜索案件、客户、文书、证据、争议焦点、任务和日程"
+          aria-autocomplete="list"
+          aria-activedescendant={activeSearchItem?.id}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            if (view === 'search') scheduleSearchQuery(event.currentTarget.value);
+          }}
+          value={caseSearch}
+          onChange={(event) => {
+            setCaseSearch(event.target.value);
+            if (!composing.current && view === 'search') scheduleSearchQuery(event.target.value);
+          }}
+          onKeyDown={handleSearchEscape}
+          placeholder="搜索案件、客户、文书、证据或争议焦点"
+        />
+        <kbd aria-hidden="true">Ctrl K</kbd>
+      </form>}
+    </div><QuickMenu create={quick} /><button ref={assistantTriggerRef} type="button" className={assistantOpen ? 'assistant-trigger active' : 'assistant-trigger'} aria-expanded={assistantOpen} aria-controls="assistant-drawer" aria-keyshortcuts="Control+Shift+A" aria-busy={assistantStatus.phase === 'generating' || undefined} aria-label={`${assistantPhaseLabel ? `AI 小助理，${assistantPhaseLabel}` : 'AI 小助理'}（Ctrl+Shift+A）`} title={`AI 小助理（Ctrl+Shift+A）${assistantPhaseLabel ? ` · ${assistantPhaseLabel}` : ''}`} onClick={toggleAssistant}><Sparkles size={16} aria-hidden="true" /> AI 小助理<span className="assistant-trigger-status" data-phase={assistantStatus.phase} aria-hidden="true" /><kbd>Ctrl Shift A</kbd></button>
     <span className="local-status" data-tone={dirtyCount > 0 ? 'warn' : savingCount > 0 ? 'busy' : 'ok'} title="本地工作区状态">
       <i className="dot" aria-hidden="true" />
       {dirtyCount > 0 ? dirtyCount + ' 处未保存' : savingCount > 0 ? '正在保存' : '本地就绪'}
@@ -580,7 +665,7 @@ function AppContent(): ReactElement {
     {!assistantOpen && assistantNoticeText && !assistantNoticeDismissed && <div className="assistant-background-notice">
       <span aria-hidden="true">{assistantNoticeText}</span>
       <span className="assistant-background-notice-actions">
-        <button type="button" className="text-button" onClick={() => setAssistantOpen(true)}>查看</button>
+        <button type="button" className="text-button" onClick={() => openAssistant('answer')}>查看</button>
         <button type="button" className="text-button" aria-label="关闭后台状态提示" onClick={() => setAssistantNoticeDismissed(true)}>关闭</button>
       </span>
     </div>}
@@ -632,7 +717,9 @@ function AppContent(): ReactElement {
     </PageState.Provider></main></section>
     <AssistantDrawer
       open={assistantOpen}
-      onClose={() => setAssistantOpen(false)}
+      openTick={assistantOpenTick}
+      openFocus={assistantOpenFocus}
+      onClose={closeAssistant}
       currentCase={assistantCase}
       onOpenSource={(source) => { void openAssistantSource(source); }}
       onReturnToAnswer={returnFromAssistantReader}

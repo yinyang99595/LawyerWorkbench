@@ -10,6 +10,7 @@ const defaultConfiguration: AppConfiguration = {
   language: 'zh-CN',
   theme: 'system',
   themeTransition: 'ink',
+  titleMaterial: 'silver',
   backupDirectory: null
 };
 

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('../cases/case-detail', () => ({ CaseDetail: ({ id }: { id?: string }) => <div data-testid="case-detail">{id}</div> }));
@@ -58,8 +59,14 @@ afterEach(cleanup);
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const strong = (text: string) => (_: string, element: Element | null) => element?.tagName === 'STRONG' && element.textContent === text;
 
+async function openSearchInput() {
+  const trigger = await screen.findByRole('button', { name: /全局搜索/ });
+  fireEvent.click(trigger);
+  return screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
+}
+
 async function enterSearch(text: string) {
-  const input = await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
+  const input = await openSearchInput();
   fireEvent.change(input, { target: { value: text } });
   fireEvent.submit(input.closest('form') as HTMLFormElement);
   return input;
@@ -67,7 +74,7 @@ async function enterSearch(text: string) {
 
 it('搜索输入防抖 200ms 上下界、Enter 立即查询、输入法组合期间不请求、清空立即清空结果（fake timers）', async () => {
   render(<App />);
-  const input = await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
+  const input = await openSearchInput();
   vi.useFakeTimers();
   const advance = async (ms: number) => {
     await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -125,8 +132,8 @@ it('搜索输入防抖 200ms 上下界、Enter 立即查询、输入法组合期
 
     input.focus();
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.getByText('输入关键词开始搜索')).toBeTruthy();
-    expect(document.activeElement).toBe(input);
+    expect(screen.queryByPlaceholderText('搜索案件、客户、文书、证据或争议焦点')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /全局搜索/ }));
   } finally {
     vi.useRealTimers();
   }
@@ -230,4 +237,36 @@ it('搜索键盘导航：焦点留在输入框，aria-activedescendant 指向当
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(await screen.findByTestId('case-detail')).toBeTruthy();
   expect(screen.getByTestId('case-detail').textContent).toBe('case-4');
+});
+
+it('顶栏搜索默认收为胶囊入口：槽位固定、aria 状态完整；Ctrl+K 展开或全选已有输入，Esc 收起并归还焦点且保留关键词', async () => {
+  render(<App />);
+  const trigger = await screen.findByRole('button', { name: /全局搜索/ });
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(trigger.getAttribute('aria-controls')).toBe('global-search-input');
+  expect(trigger.getAttribute('aria-keyshortcuts')).toBe('Control+K');
+  expect(trigger.closest('.global-search-slot')).toBeTruthy();
+  expect(screen.queryByPlaceholderText('搜索案件、客户、文书、证据或争议焦点')).toBeNull();
+
+  await userEvent.keyboard('{Control>}k{/Control}');
+  const input = (await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点')) as HTMLInputElement;
+  expect(input.id).toBe('global-search-input');
+  expect(document.activeElement).toBe(input);
+  expect(input.closest('form.global-search')?.classList.contains('expanded')).toBe(true);
+  await userEvent.type(input, '交付');
+  input.setSelectionRange(0, 0);
+
+  await userEvent.keyboard('{Control>}k{/Control}');
+  expect(document.activeElement).toBe(input);
+  expect(input.selectionStart).toBe(0);
+  expect(input.selectionEnd).toBe(2);
+
+  await userEvent.keyboard('{Escape}');
+  expect(screen.queryByPlaceholderText('搜索案件、客户、文书、证据或争议焦点')).toBeNull();
+  const collapsed = screen.getByRole('button', { name: /全局搜索/ });
+  expect(collapsed.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(collapsed);
+  await userEvent.click(collapsed);
+  const reopened = await screen.findByPlaceholderText('搜索案件、客户、文书、证据或争议焦点');
+  expect((reopened as HTMLInputElement).value).toBe('交付');
 });

@@ -569,4 +569,66 @@ describe('AssistantOrchestrator（本地测试服务）', () => {
     } finally { await f.db.close(); }
   });
 
+  it('图片输入：主进程二次校验后进入多模态协议，历史只保存 imageCount，不落原图也不写日志', async () => {
+    const f = await createFixture();
+    try {
+      const server = await startServer((_request, res) => {
+        sseStart(res);
+        sseDelta(res, '材料甲记载 5 月 8 日交付 [S1]。');
+        sseEnd(res);
+      });
+      await f.config.save({ baseUrl: server.baseUrl, model: 'deepseek-flash', apiKey: f.apiKey });
+      const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).toString('base64');
+      const images = [{ mediaType: 'image/png' as const, dataBase64: pngBase64 }];
+
+      // 模型未核实支持图片、SVG 与伪造格式在进入网络前即被主进程拒绝，且不产生请求。
+      await expect(f.orchestrator.prepare(baseInput(f.caseA.id, { model: 'deepseek-v4-pro', images }))).rejects.toThrow('尚未核实支持图片输入');
+      const svgBase64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>', 'utf8').toString('base64');
+      await expect(f.orchestrator.prepare(baseInput(f.caseA.id, { images: [{ mediaType: 'image/png', dataBase64: svgBase64 }] }))).rejects.toThrow('不支持 SVG');
+      await expect(f.orchestrator.prepare(baseInput(f.caseA.id, { images: [{ mediaType: 'image/jpeg', dataBase64: pngBase64 }] }))).rejects.toThrow('声明的格式与真实内容不一致');
+      expect(server.requests).toHaveLength(0);
+
+      // 带图即使文本像“日程/待办”本地查询，也不走纯本地快捷路径。
+      const preparedForLocalLookingQuery = await f.orchestrator.prepare(baseInput(f.caseA.id, { query: '今天有什么日程和待办？', selectedDocumentIds: [f.docA], images }));
+      expect(preparedForLocalLookingQuery.mode).toBe('deepseek');
+
+      const waiter = createWaiter();
+      const requestId = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
+      const input = baseInput(f.caseA.id, { query: '请看图后说明交付日期', selectedDocumentIds: [f.docA], images });
+      const started = await f.orchestrator.send(startInput(input, requestId), waiter.emit);
+      expect(started).toEqual({ kind: 'started', requestId });
+      const finished = await waiter.waitFor((event) => event.requestId === requestId && (event.type === 'complete' || event.type === 'error'));
+      expect(finished.type).toBe('complete');
+      expect(server.requests).toHaveLength(1);
+      const sent = server.requests[0];
+      const messages = sent.body.messages as Array<{ role: string; content: unknown }>;
+      expect(messages[0].role).toBe('system');
+      const lastUser = messages[messages.length - 1];
+      expect(lastUser.role).toBe('user');
+      const content = lastUser.content as Array<Record<string, unknown>>;
+      expect(Array.isArray(content)).toBe(true);
+      expect(content[0]).toMatchObject({ type: 'text' });
+      expect(String(content[0].text)).toContain('请看图后说明交付日期');
+      expect(content[1]).toEqual({ type: 'image_url', image_url: { url: `data:image/png;base64,${pngBase64}` } });
+      expect(sent.rawBody).toContain('image_url');
+
+      const history = await f.orchestrator.getHistory({ scope: 'case', caseId: f.caseA.id });
+      const userMessage = history.messages.find((item) => item.role === 'user');
+      const assistantMessage = history.messages.find((item) => item.role === 'assistant');
+      expect(userMessage).toMatchObject({ role: 'user', content: '请看图后说明交付日期', imageCount: 1 });
+      expect(assistantMessage?.imageCount).toBeUndefined();
+      expect(JSON.stringify(history)).not.toContain(pngBase64);
+
+      const rows = await f.db.read((tx) => tx.select<Row>('SELECT role, citations_json FROM assistant_messages ORDER BY rowid'));
+      const userRow = rows.find((row) => row.role === 'user');
+      expect(String(userRow?.citations_json)).toContain('"imageCount":1');
+      expect(String(userRow?.citations_json)).not.toContain(pngBase64);
+      const log = await readFile(f.logPath, 'utf8');
+      expect(log).not.toContain(pngBase64);
+      expect(log).not.toContain('请看图后说明交付日期');
+    } finally {
+      await f.db.close();
+    }
+  });
+
 });

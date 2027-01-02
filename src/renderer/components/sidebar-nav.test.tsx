@@ -153,4 +153,39 @@ describe('SidebarNav', () => {
     fireEvent.animationEnd(icon.querySelector('[data-motion-end]')!);
     expect(container.querySelector(`svg.nav-icon[data-icon="${id}"]`)?.getAttribute('data-motion')).toBe('idle');
   });
+
+  it('液态玻璃侧栏包含独立导航滑块与金属字标：测量当前项几何、切换时重挂滑块触发拉伸，且不重建抽屉/导航按钮', () => {
+    const { items, footerItems } = makeItems();
+    const { container, rerender } = render(<SidebarNav items={items} footerItems={footerItems} />);
+    const aside = container.querySelector('aside.sidebar') as HTMLElement;
+    expect(aside.getAttribute('data-glass-surface')).toBe('sidebar');
+    const brand = container.querySelector('.brand .liquid-metal-title');
+    expect(brand?.getAttribute('data-metal-variant')).toBe('brand');
+    expect(brand?.querySelector('.liquid-metal-text')?.textContent).toBe('律师工作台');
+    const indicator = container.querySelector('.nav-indicator') as HTMLElement;
+    expect(indicator.getAttribute('aria-hidden')).toBe('true');
+    expect(indicator.querySelector('.nav-indicator-fill')).toBeTruthy();
+    expect(indicator.getAttribute('data-ready')).toBe('false');
+
+    const shell = container.querySelector('.sidebar-nav-shell') as HTMLElement;
+    shell.getBoundingClientRect = () => ({ left: 0, top: 0, width: 180, height: 320, right: 180, bottom: 320, x: 0, y: 0, toJSON: () => ({}) });
+    const dashboardButton = screen.getByRole('button', { name: '工作台' });
+    const caseButton = screen.getByRole('button', { name: '案件' });
+    dashboardButton.getBoundingClientRect = () => ({ left: 8, top: 40, width: 160, height: 34, right: 168, bottom: 74, x: 8, y: 40, toJSON: () => ({}) });
+    caseButton.getBoundingClientRect = () => ({ left: 8, top: 82, width: 160, height: 34, right: 168, bottom: 116, x: 8, y: 82, toJSON: () => ({}) });
+    fireEvent(window, new Event('resize'));
+    expect(indicator.getAttribute('data-ready')).toBe('true');
+    expect(indicator.style.getPropertyValue('--nav-indicator-y')).toBe('40px');
+    expect(indicator.style.getPropertyValue('--nav-indicator-h')).toBe('34px');
+    const firstFill = indicator.querySelector('.nav-indicator-fill');
+
+    const nextItems = items.map((item) => ({ ...item, active: item.id === 'briefcase' }));
+    rerender(<SidebarNav items={nextItems} footerItems={footerItems} />);
+    const nextIndicator = container.querySelector('.nav-indicator') as HTMLElement;
+    expect(nextIndicator.style.getPropertyValue('--nav-indicator-y')).toBe('82px');
+    // 当前项变化会以新 key 重挂 .nav-indicator-fill，从而重新播放一次轻微拉伸。
+    const nextFill = nextIndicator.querySelector('.nav-indicator-fill');
+    expect(nextFill).not.toBe(firstFill);
+    expect(screen.getByRole('button', { name: '案件' }).getAttribute('aria-current')).toBe('page');
+  });
 });

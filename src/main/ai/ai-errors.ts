@@ -2,6 +2,7 @@ import {
   getAiProviderProfile,
   type AiConnectionTestResult,
   type AiErrorCategory,
+  type AiImageInput,
   type AiProviderId
 } from '../../shared/ai';
 
@@ -16,6 +17,8 @@ export interface ChatRequestOptions {
   apiKey: string;
   model: string;
   messages: ChatMessage[];
+  /** 本次随最后一条用户消息发送的图片；只存在于主进程内存与当前请求，不写日志或数据库。 */
+  images?: AiImageInput[];
   maxTokens: number;
   responseFormatJson?: boolean;
   signal?: AbortSignal;

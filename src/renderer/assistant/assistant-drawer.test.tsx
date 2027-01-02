@@ -11,6 +11,7 @@ import {
   type AssistantSource
 } from '../../shared/assistant';
 import { AssistantDrawer } from './assistant-drawer';
+import { assistantCloseDelay, FALLBACK_CLOSE_MS, parseCssTimeMs } from './assistant-motion';
 
 const source: AssistantSource = {
   number: 1,
@@ -203,6 +204,7 @@ describe('AssistantDrawer', () => {
     assistant.send.mockRejectedValueOnce(new Error('网络连接失败'));
     renderDrawer();
     await screen.findByText('当前案件 · 甲案（虚构）', { selector: 'small' });
+    await userEvent.click(screen.getByRole('button', { name: /展开上下文设置/ }));
     await userEvent.click(screen.getByText(/指定引用材料/));
     await userEvent.click(screen.getByRole('checkbox', { name: /交付说明/ }));
     const textarea = screen.getByLabelText('向 AI 小助理提问') as HTMLTextAreaElement;
@@ -241,6 +243,7 @@ describe('AssistantDrawer', () => {
     expect(handle.getAttribute('aria-valuenow')).toBe('460');
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     expect(handle.getAttribute('aria-valuenow')).toBe('440');
+    await userEvent.click(screen.getByRole('button', { name: /展开上下文设置/ }));
     await userEvent.click(screen.getByRole('button', { name: '重建本地索引' }));
     await waitFor(() => expect(assistant.rebuildIndex).toHaveBeenCalledOnce());
     expect(container.textContent).toContain('本地索引已重建：12 个片段，失败 0 项。');
@@ -392,24 +395,123 @@ describe('AssistantDrawer', () => {
     await waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith({ phase: 'completed', requestId: secondId }));
   });
 
-  it('打开时立即挂载并聚焦输入框，关闭即时卸载；重新渲染或历史更新不重建抽屉节点', async () => {
+  it('打开时立即挂载并聚焦输入框，关闭先退场再卸载；重新渲染或历史更新不重建抽屉节点', async () => {
     const { props, container, rerender } = renderDrawer({ open: false });
     expect(container.querySelector('.assistant-drawer')).toBeNull();
     rerender(<AssistantDrawer {...props} open />);
     const drawer = container.querySelector('.assistant-drawer');
     expect(drawer).toBeTruthy();
-    // 入场动画只由 CSS 驱动，不延迟初始焦点。
+    // 首开先以关闭态挂载（data-open="false"），浏览器算出关闭态样式后再切到打开态，避免节点一出现就是终态。
+    expect(drawer?.getAttribute('data-open')).toBe('false');
+    await waitFor(() => expect(drawer?.getAttribute('data-open')).toBe('true'));
+    // 开合动效只由 CSS 驱动，不延迟初始焦点（入场首个动画帧内聚焦）。
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('向 AI 小助理提问')));
 
     assistant.history.mockResolvedValue({ threadId: 'thread-1', messages: [message()] });
     rerender(<AssistantDrawer {...props} open returnTick={1} />);
-    // 输入引起的状态更新与 props 变化不会替换抽屉元素，也就不会重复播放入场动画。
+    // 输入引起的状态更新与 props 变化不会替换抽屉元素。
     fireEvent.change(screen.getByLabelText('向 AI 小助理提问'), { target: { value: '继续追问' } });
     expect(container.querySelector('.assistant-drawer')).toBe(drawer);
     expect(drawer?.className).toBe('assistant-drawer');
 
     rerender(<AssistantDrawer {...props} open={false} />);
-    expect(container.querySelector('.assistant-drawer')).toBeNull();
+    // 关闭进入退场：立刻 aria-hidden 并保留节点到退场结束，不阻塞焦点归还。
+    const closing = container.querySelector('.assistant-drawer');
+    expect(closing).toBeTruthy();
+    expect(closing?.getAttribute('data-open')).toBe('false');
+    expect(closing?.getAttribute('aria-hidden')).toBe('true');
+    await waitFor(() => expect(container.querySelector('.assistant-drawer')).toBeNull());
+  });
+
+  it('关闭延时正确解析 CSS 时间单位（".18s" / "180ms"），非法值才退回兜底', () => {
+    expect(parseCssTimeMs('.18s')).toBe(180);
+    expect(parseCssTimeMs('0.18s')).toBe(180);
+    expect(parseCssTimeMs('180ms')).toBe(180);
+    expect(parseCssTimeMs(' 1.5s ')).toBe(1500);
+    expect(parseCssTimeMs('abc')).toBeNull();
+    expect(parseCssTimeMs('0s')).toBeNull();
+    expect(parseCssTimeMs('-180ms')).toBeNull();
+    expect(parseCssTimeMs('180')).toBeNull();
+    const source = (value: string) => ({ getPropertyValue: (name: string) => name === '--dur-assistant-close' ? value : '' });
+    expect(assistantCloseDelay(source('.18s'))).toBe(180 + 17);
+    expect(assistantCloseDelay(source('180ms'))).toBe(180 + 17);
+    expect(assistantCloseDelay(source(''))).toBe(FALLBACK_CLOSE_MS);
+    // 走真实 jsdom 计算样式路径（不是只测纯函数）：内联令牌经 getComputedStyle 读取。
+    document.documentElement.style.setProperty('--dur-assistant-close', '.18s');
+    try {
+      expect(window.getComputedStyle(document.documentElement).getPropertyValue('--dur-assistant-close').trim()).toBe('.18s');
+      expect(assistantCloseDelay()).toBe(180 + 17);
+    } finally {
+      document.documentElement.style.removeProperty('--dur-assistant-close');
+    }
+  });
+
+  it('首次打开与关闭卸载后再次打开都先进入关闭态，再由下一帧切到打开态', async () => {
+    const { props, container, rerender } = renderDrawer();
+    const first = container.querySelector('.assistant-drawer');
+    expect(first).toBeTruthy();
+    expect(first?.getAttribute('data-open')).toBe('false');
+    expect(first?.getAttribute('aria-hidden')).toBeNull();
+    await waitFor(() => expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('true'));
+
+    rerender(<AssistantDrawer {...props} open={false} />);
+    expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('false');
+    expect(container.querySelector('.assistant-drawer')?.getAttribute('aria-hidden')).toBe('true');
+    await waitFor(() => expect(container.querySelector('.assistant-drawer')).toBeNull());
+
+    rerender(<AssistantDrawer {...props} open openTick={1} />);
+    const reopened = container.querySelector('.assistant-drawer');
+    expect(reopened).toBeTruthy();
+    expect(reopened).not.toBe(first);
+    expect(reopened?.getAttribute('data-open')).toBe('false');
+    await waitFor(() => expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('true'));
+  });
+
+  it('关闭后节点至少保留到 180ms 退场结束（另加一帧余量）才卸载，期间立即 aria-hidden / inert', async () => {
+    const { props, container, rerender } = renderDrawer();
+    await waitFor(() => expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('true'));
+    const drawer = container.querySelector('.assistant-drawer') as HTMLElement;
+    document.documentElement.style.setProperty('--dur-assistant-close', '.18s');
+    vi.useFakeTimers();
+    try {
+      rerender(<AssistantDrawer {...props} open={false} />);
+      expect(drawer.getAttribute('data-open')).toBe('false');
+      expect(drawer.getAttribute('data-closing')).toBe('true');
+      expect(drawer.getAttribute('aria-hidden')).toBe('true');
+      expect(drawer.inert).toBe(true);
+      // 推进到 180ms（退场刚结束、尚未加一帧余量）：节点仍在，不得被提前卸载。
+      act(() => { vi.advanceTimersByTime(180); });
+      expect(container.querySelector('.assistant-drawer')).toBe(drawer);
+      act(() => { vi.advanceTimersByTime(16); });
+      expect(container.querySelector('.assistant-drawer')).toBe(drawer);
+      // 197ms = 180ms + 一帧余量（ceil(1000/60)=17）：此时才移除节点。
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(container.querySelector('.assistant-drawer')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      document.documentElement.style.removeProperty('--dur-assistant-close');
+    }
+  });
+
+  it('关闭中途再次打开会清掉旧卸载定时器：同一节点不卸载并平滑反向', async () => {
+    document.documentElement.style.setProperty('--dur-assistant-close', '.18s');
+    try {
+      const { props, container, rerender } = renderDrawer({ open: false });
+      rerender(<AssistantDrawer {...props} open />);
+      await waitFor(() => expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('true'));
+      const drawer = container.querySelector('.assistant-drawer');
+      rerender(<AssistantDrawer {...props} open={false} />);
+      expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('false');
+      // 退场中途（旧卸载定时器 197ms 尚未到期）立即重开。
+      rerender(<AssistantDrawer {...props} open />);
+      await waitFor(() => expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('true'));
+      // 已远超原定 197ms 的卸载时刻，旧定时器已被清理，不得卸载节点。
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+      expect(container.querySelector('.assistant-drawer')).toBe(drawer);
+      expect(container.querySelector('.assistant-drawer')?.getAttribute('data-open')).toBe('true');
+    } finally {
+      document.documentElement.style.removeProperty('--dur-assistant-close');
+    }
   });
 
   it('AI 抽屉关闭按钮使用统一延迟提示且不保留原生 title', async () => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AI_SUMMARY_DISCLAIMER, aiModelIdSchema, type AiErrorCategory, type AiModelOption, type AiProviderId } from './ai';
+import { AI_SUMMARY_DISCLAIMER, aiImageInputSchema, aiModelIdSchema, type AiErrorCategory, type AiModelOption, type AiProviderId } from './ai';
 import { SEARCH_SOURCE_TYPES, type SearchSourceType, type SearchIndexSummary } from './search';
 
 export const ASSISTANT_DISCLAIMER = AI_SUMMARY_DISCLAIMER;
@@ -22,7 +22,9 @@ export const assistantRequestBaseFields = {
   query: z.string().trim().min(1, '请输入问题。').max(4000, '问题过长，请控制在 4000 字以内。'),
   model: aiModelIdSchema,
   selectedDocumentIds: z.array(z.string().uuid()).max(20, '一次最多指定 20 份文书。').default([]),
-  selectedEvidenceIds: z.array(z.string().uuid()).max(20, '一次最多指定 20 项证据。').default([])
+  selectedEvidenceIds: z.array(z.string().uuid()).max(20, '一次最多指定 20 项证据。').default([]),
+  // 图片只在本次请求内存中传递：纯 base64 + 受支持 MIME，禁止文件路径；数量上限由本地/模型限制与应用层双层校验。
+  images: z.array(aiImageInputSchema).max(6, '一次最多附加 6 张图片。').default([])
 };
 
 function refineAssistantRequest(
@@ -43,6 +45,7 @@ const baseShape = assistantRequestBaseFields as unknown as {
   model: z.ZodType<string>;
   selectedDocumentIds: z.ZodType<string[]>;
   selectedEvidenceIds: z.ZodType<string[]>;
+  images: z.ZodType<import('./ai').AiImageInput[]>;
 };
 
 export const assistantRequestSchema = z.object(baseShape).strict().superRefine(refineAssistantRequest);
@@ -110,6 +113,8 @@ export interface AssistantMessageView {
   citedNumbers: number[];
   invalidNumbers: number[];
   unverifiedCount: number;
+  /** 历史用户消息只保留本次附带的图片张数；不保存原图、缩略图或文件名，重新打开不能重发。 */
+  imageCount?: number;
   createdAt: string;
 }
 

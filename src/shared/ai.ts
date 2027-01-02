@@ -9,6 +9,33 @@ export const AI_PROVIDER_IDS = ['deepseek', 'openai', 'anthropic', 'gemini', 'qw
 export type AiProviderId = typeof AI_PROVIDER_IDS[number];
 export type AiProviderProtocol = 'openai' | 'openai-compatible' | 'anthropic' | 'gemini';
 
+/** 本地默认图片限制（最终有效限制取官方能力与本地限制中更严格的值）。 */
+export const AI_IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export type AiImageMediaType = typeof AI_IMAGE_MEDIA_TYPES[number];
+export const AI_IMAGE_LOCAL_LIMITS = {
+  maxImages: 6,
+  maxImageBytes: 8 * 1024 * 1024,
+  maxTotalImageBytes: 24 * 1024 * 1024,
+  mediaTypes: AI_IMAGE_MEDIA_TYPES
+} as const;
+
+/** 逐模型图片输入能力核对日期（官方文档，2027-01-02）。 */
+export const AI_IMAGE_VERIFIED_ON = '2027-01-02';
+
+/** 传给主进程的单张图片：只接受受支持的 MIME 与 base64 数据，不接受任何文件路径。 */
+export const aiImageInputSchema = z.object({
+  mediaType: z.enum(AI_IMAGE_MEDIA_TYPES),
+  dataBase64: z.string().min(1).max(12_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, '图片数据必须是标准 base64。')
+}).strict();
+export type AiImageInput = z.output<typeof aiImageInputSchema>;
+
+export interface AiImageLimits {
+  maxImages: number;
+  maxImageBytes: number;
+  maxTotalImageBytes: number;
+  mediaTypes: ReadonlyArray<AiImageMediaType>;
+}
+
 export interface AiModelOption {
   value: string;
   label: string;
@@ -22,6 +49,18 @@ export interface AiModelOption {
   thinkingAlwaysOn?: boolean;
   /** Gemini 3 系列支持 thinkingLevel 控制。 */
   supportsThinkingLevel?: boolean;
+  /** 是否已按官方文档核实支持图片输入；缺省或 false 时禁止带图发送。 */
+  supportsImageInput?: boolean;
+  /** 图片输入能力的官方文档核对日期（YYYY-MM-DD）。 */
+  imageInputVerifiedOn?: string;
+  /** 官方声明的单次图片数量上限（与本地上限取更严格值）。 */
+  maxImagesPerRequest?: number;
+  /** 官方声明的单张图片字节上限（与本地上限取更严格值）。 */
+  maxImageBytes?: number;
+  /** 官方声明的单次图片总字节上限（与本地上限取更严格值）。 */
+  maxTotalImageBytes?: number;
+  /** 官方声明的图片格式（与本地 PNG/JPEG/WebP 取交集）。 */
+  supportedImageMediaTypes?: ReadonlyArray<AiImageMediaType>;
 }
 
 export interface AiProviderProfile {
@@ -42,60 +81,78 @@ export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const DEEPSEEK_DOCS_URL = 'https://api-docs.deepseek.com/';
 export const DEEPSEEK_DOCS_VERIFIED_ON = '2026-12-31';
 export const DEEPSEEK_MODEL_IDS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
+/**
+ * 图片输入核对（2027-01-02）：
+ * - deepseek-flash：官方《图像理解》支持 JPEG/PNG/GIF/WebP，单图 ≤32 MiB、单请求 ≤600 张；本地限制更严格。
+ * - deepseek-v4-pro：官方《模型 & 价格》「图像理解：不支持」。
+ */
 export const DEEPSEEK_MODEL_OPTIONS: ReadonlyArray<AiModelOption> = [
-  { value: 'deepseek-flash', label: 'deepseek-flash（快速，推荐）', supportsThinkingDisabled: true, supportsJsonObject: true },
-  { value: 'deepseek-v4-pro', label: 'deepseek-v4-pro（更强，较慢）', supportsThinkingDisabled: true, supportsJsonObject: true }
+  { value: 'deepseek-flash', label: 'deepseek-flash（快速，推荐）', supportsThinkingDisabled: true, supportsJsonObject: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON },
+  { value: 'deepseek-v4-pro', label: 'deepseek-v4-pro（更强，较慢）', supportsThinkingDisabled: true, supportsJsonObject: true, supportsImageInput: false, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON }
 ];
 
 export const QWEN_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 export const QWEN_DOCS_URL = 'https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions';
 export const QWEN_DOCS_VERIFIED_ON = '2026-12-31';
+/** 图片输入核对（2027-01-02）：官方《文本生成与视觉理解》两模型均支持图像输入（最大图片数 2048）；本地限制更严格。 */
 export const QWEN_MODEL_OPTIONS: ReadonlyArray<AiModelOption> = [
-  { value: 'qwen3.8-flash', label: 'qwen3.8-flash（快速，推荐）', supportsThinkingDisabled: false, supportsJsonObject: false },
-  { value: 'qwen4-max', label: 'qwen4-max（更强，较慢）', supportsThinkingDisabled: false, supportsJsonObject: false }
+  { value: 'qwen3.8-flash', label: 'qwen3.8-flash（快速，推荐）', supportsThinkingDisabled: false, supportsJsonObject: false, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON },
+  { value: 'qwen4-max', label: 'qwen4-max（更强，较慢）', supportsThinkingDisabled: false, supportsJsonObject: false, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON }
 ];
 
 export const KIMI_BASE_URL = 'https://api.moonshot.cn/v1';
 export const KIMI_DOCS_URL = 'https://platform.moonshot.cn/docs/api/chat';
 export const KIMI_DOCS_VERIFIED_ON = '2026-12-31';
+/** 图片输入核对（2027-01-02）：Kimi 视觉模型文档支持 kimi-k2.6 / kimi-k2.5 的 base64 图片输入，无图片张数上限；本地限制更严格。 */
 export const KIMI_MODEL_OPTIONS: ReadonlyArray<AiModelOption> = [
-  { value: 'kimi-k2.6', label: 'kimi-k2.6（快速，推荐）', supportsThinkingDisabled: true, supportsJsonObject: true },
-  { value: 'kimi-k2.5', label: 'kimi-k2.5（多模态，较强）', supportsThinkingDisabled: true, supportsJsonObject: true }
+  { value: 'kimi-k2.6', label: 'kimi-k2.6（快速，推荐）', supportsThinkingDisabled: true, supportsJsonObject: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON },
+  { value: 'kimi-k2.5', label: 'kimi-k2.5（多模态，较强）', supportsThinkingDisabled: true, supportsJsonObject: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON }
 ];
 
 export const ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4';
 export const ZHIPU_DOCS_URL = 'https://docs.bigmodel.cn/cn/guide/develop/openai/introduction';
 export const ZHIPU_DOCS_VERIFIED_ON = '2026-12-31';
+/**
+ * 图片输入核对（2027-01-02）：智谱官方文档 glm-5.3-flash / glm-5.4 支持 image_url（URL 或 Base64）；
+ * 支持 jpg/jpeg/png（不含 WebP），单张图片小于 5 MB；GLM-5.3-Flash 系列最多 50 张。
+ */
 export const ZHIPU_MODEL_OPTIONS: ReadonlyArray<AiModelOption> = [
-  { value: 'glm-5.3-flash', label: 'glm-5.3-flash（快速，推荐）', supportsThinkingDisabled: false, supportsJsonObject: false },
-  { value: 'glm-5.4', label: 'glm-5.4（更强，较慢）', supportsThinkingDisabled: false, supportsJsonObject: false }
+  { value: 'glm-5.3-flash', label: 'glm-5.3-flash（快速，推荐）', supportsThinkingDisabled: false, supportsJsonObject: false, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON, maxImagesPerRequest: 50, maxImageBytes: 5 * 1024 * 1024, supportedImageMediaTypes: ['image/png', 'image/jpeg'] },
+  { value: 'glm-5.4', label: 'glm-5.4（更强，较慢）', supportsThinkingDisabled: false, supportsJsonObject: false, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON, maxImageBytes: 5 * 1024 * 1024, supportedImageMediaTypes: ['image/png', 'image/jpeg'] }
 ];
 
 export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 export const OPENAI_DOCS_URL = 'https://developers.openai.com/api/docs/models';
 export const OPENAI_DOCS_VERIFIED_ON = '2026-12-31';
+/** 图片输入核对（2027-01-02）：OpenAI 官方模型页/发布说明三模型均接受文本与图片输入；本地限制更严格。 */
 export const OPENAI_MODEL_OPTIONS: ReadonlyArray<AiModelOption> = [
-  { value: 'gpt-6.2-sol', label: 'GPT-6.2 Sol（均衡，推荐）', supportsJsonObject: true, supportsReasoningEffort: true },
-  { value: 'gpt-6.3-astra', label: 'GPT-6.3 Astra（旗舰，较慢）', supportsJsonObject: true, supportsReasoningEffort: true },
-  { value: 'gpt-6.1-terra', label: 'GPT-6.1 Terra（快速）', supportsJsonObject: true, supportsReasoningEffort: true }
+  { value: 'gpt-6.2-sol', label: 'GPT-6.2 Sol（均衡，推荐）', supportsJsonObject: true, supportsReasoningEffort: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON },
+  { value: 'gpt-6.3-astra', label: 'GPT-6.3 Astra（旗舰，较慢）', supportsJsonObject: true, supportsReasoningEffort: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON },
+  { value: 'gpt-6.1-terra', label: 'GPT-6.1 Terra（快速）', supportsJsonObject: true, supportsReasoningEffort: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON }
 ];
 
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
 export const ANTHROPIC_DOCS_URL = 'https://platform.claude.com/docs/en/api/messages/create';
 export const ANTHROPIC_DOCS_VERIFIED_ON = '2026-12-31';
+/**
+ * 图片输入核对（2027-01-02）：Anthropic Vision 文档与三模型公开资料均支持图片输入（JPEG/PNG/GIF/WebP）；
+ * 官方 Claude API 单张图片上限 10 MB（base64 文本），折算原始文件约 7.5 MiB，比本地 8 MiB 更严格；单请求最多 600 张。
+ */
+const ANTHROPIC_IMAGE_MAX_BYTES = 7_864_320;
 export const ANTHROPIC_MODEL_OPTIONS: ReadonlyArray<AiModelOption> = [
-  { value: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6（均衡，推荐）', thinkingAlwaysOn: true },
-  { value: 'claude-opus-5-6', label: 'Claude Opus 5.6（更强，较慢）', thinkingAlwaysOn: true },
-  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5（快速，经济）', supportsThinkingDisabled: true }
+  { value: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6（均衡，推荐）', thinkingAlwaysOn: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON, maxImagesPerRequest: 600, maxImageBytes: ANTHROPIC_IMAGE_MAX_BYTES },
+  { value: 'claude-opus-5-6', label: 'Claude Opus 5.6（更强，较慢）', thinkingAlwaysOn: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON, maxImagesPerRequest: 600, maxImageBytes: ANTHROPIC_IMAGE_MAX_BYTES },
+  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5（快速，经济）', supportsThinkingDisabled: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON, maxImagesPerRequest: 600, maxImageBytes: ANTHROPIC_IMAGE_MAX_BYTES }
 ];
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const GEMINI_DOCS_URL = 'https://ai.google.dev/gemini-api/docs/models';
 export const GEMINI_DOCS_VERIFIED_ON = '2026-12-31';
+/** 图片输入核对（2027-01-02）：Google 官方文档三模型输入均含图片；内嵌 256 MB、每提示 3000 张，本地限制更严格。 */
 export const GEMINI_MODEL_OPTIONS: ReadonlyArray<AiModelOption> = [
-  { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（推荐）', supportsThinkingLevel: true },
-  { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash（稳定）' },
-  { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite（快速，经济）' }
+  { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（推荐）', supportsThinkingLevel: true, supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON },
+  { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash（稳定）', supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON },
+  { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite（快速，经济）', supportsImageInput: true, imageInputVerifiedOn: AI_IMAGE_VERIFIED_ON }
 ];
 
 export const AI_PROVIDER_PROFILES: ReadonlyArray<AiProviderProfile> = [
@@ -189,7 +246,34 @@ export function resolveModelCapabilities(provider: AiProviderId, model: string):
 /** 完整的模型能力视图；自定义模型 ID 保守返回 false，不发送任何厂商专属参数。 */
 export function resolveModelOption(provider: AiProviderId, model: string): AiModelOption {
   const option = getAiProviderProfile(provider).models.find((item) => item.value === model);
-  return option ?? { value: model, label: model };
+  return option ?? { value: model, label: model, supportsImageInput: false };
+}
+
+/**
+ * 解析模型图片输入能力：只有官方文档已核实（supportsImageInput === true）的模型才开放带图发送；
+ * 自定义或未核实模型一律不支持。最终有效限制取官方限制与本地限制中更严格的值。
+ */
+export function resolveModelImageCapability(provider: AiProviderId, model: string): {
+  supported: boolean;
+  verifiedOn: string | null;
+  limits: AiImageLimits;
+} {
+  const option = getAiProviderProfile(provider).models.find((item) => item.value === model);
+  const types = (option?.supportedImageMediaTypes ?? AI_IMAGE_MEDIA_TYPES)
+    .filter((type): type is AiImageMediaType => (AI_IMAGE_MEDIA_TYPES as readonly string[]).includes(type));
+  const maxImages = Math.min(AI_IMAGE_LOCAL_LIMITS.maxImages, option?.maxImagesPerRequest ?? AI_IMAGE_LOCAL_LIMITS.maxImages);
+  const maxImageBytes = Math.min(AI_IMAGE_LOCAL_LIMITS.maxImageBytes, option?.maxImageBytes ?? AI_IMAGE_LOCAL_LIMITS.maxImageBytes);
+  const maxTotalImageBytes = Math.min(AI_IMAGE_LOCAL_LIMITS.maxTotalImageBytes, option?.maxTotalImageBytes ?? AI_IMAGE_LOCAL_LIMITS.maxTotalImageBytes);
+  return {
+    supported: option?.supportsImageInput === true,
+    verifiedOn: option?.imageInputVerifiedOn ?? null,
+    limits: {
+      maxImages,
+      maxImageBytes,
+      maxTotalImageBytes,
+      mediaTypes: types.length > 0 ? types : AI_IMAGE_MEDIA_TYPES
+    }
+  };
 }
 
 export function modelsForProvider(provider: AiProviderId, savedModel?: string): ReadonlyArray<AiModelOption> {
@@ -199,7 +283,8 @@ export function modelsForProvider(provider: AiProviderId, savedModel?: string): 
     value: savedModel,
     label: `${savedModel}（自定义）`,
     supportsThinkingDisabled: false,
-    supportsJsonObject: false
+    supportsJsonObject: false,
+    supportsImageInput: false
   }];
 }
 

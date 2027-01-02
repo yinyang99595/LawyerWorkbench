@@ -186,9 +186,26 @@ export function buildAnthropicRequestBody(options: ChatRequestOptions, stream: b
   const provider = options.provider ?? 'anthropic';
   const capability = resolveModelOption(provider, options.model);
   const system = options.messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n\n');
-  const messages = options.messages
-    .filter((message) => message.role !== 'system')
-    .map((message) => ({ role: 'user', content: message.content }));
+  const images = options.images ?? [];
+  const nonSystem = options.messages.filter((message) => message.role !== 'system');
+  let lastUserIndex = -1;
+  nonSystem.forEach((message, index) => { if (message.role === 'user') lastUserIndex = index; });
+  const messages = nonSystem.map((message, index) => {
+    if (images.length > 0 && index === lastUserIndex) {
+      // Anthropic Messages API：图片以 base64 source 内容块随最后一条用户消息发送；按官方建议先图后文。
+      return {
+        role: 'user',
+        content: [
+          ...images.map((image) => ({
+            type: 'image',
+            source: { type: 'base64', media_type: image.mediaType, data: image.dataBase64 }
+          })),
+          { type: 'text', text: message.content }
+        ]
+      };
+    }
+    return { role: 'user', content: message.content };
+  });
   const body: Record<string, unknown> = {
     model: options.model,
     // 思考始终开启的模型，思考 token 也计入 max_tokens；给摘要等任务留出足够余量。

@@ -620,6 +620,220 @@
   --tooltip-enter-offset: 2px;
   --dur-tooltip-in: 120ms;
 
+  /* ==========================================================================
+     0.3.1 液态玻璃壳层（仅侧栏 / 顶栏搜索 / 分段控件 / 抽屉边缘·头部·输入区 / 5 类瞬态菜单）
+     默认与降级为实色表面；仅在支持 backdrop-filter 且未要求降级时启用半透明玻璃。
+     ========================================================================== */
+  --raw-glass-bg: rgba(255, 255, 255, 0.58);
+  --raw-glass-strong-bg: rgba(255, 255, 255, 0.78);
+  --raw-glass-border: rgba(255, 255, 255, 0.68);
+  --raw-glass-highlight: rgba(255, 255, 255, 0.92);
+  --raw-glass-shadow: 0 10px 30px rgba(27, 51, 45, 0.12);
+  --raw-side-glass-bg: rgba(20, 58, 52, 0.82);
+  --raw-side-glass-border: rgba(255, 255, 255, 0.18);
+  --raw-side-glass-highlight: rgba(255, 255, 255, 0.24);
+  --raw-side-glass-shadow: 0 16px 40px rgba(9, 35, 30, 0.26);
+  --raw-side-indicator-bg: rgba(255, 255, 255, 0.16);
+  --raw-side-indicator-border: rgba(255, 255, 255, 0.26);
+  --raw-side-indicator-highlight: rgba(255, 255, 255, 0.34);
+  --raw-side-indicator-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+  --raw-shell-glow-1: rgba(165, 213, 203, 0.52);
+  --raw-shell-glow-2: rgba(255, 255, 255, 0.72);
+  --raw-kpi-shine: rgba(255, 255, 255, 0.55);
+  --raw-kpi-shade: rgba(27, 51, 45, 0.1);
+  --raw-shadow-lift: 0 14px 32px rgba(27, 51, 45, 0.18), 0 2px 6px rgba(27, 51, 45, 0.08);
+
+  --glass-bg: var(--raw-glass-bg);
+  --glass-strong-bg: var(--raw-glass-strong-bg);
+  --glass-border: var(--raw-glass-border);
+  --glass-highlight: var(--raw-glass-highlight);
+  --glass-shadow: var(--raw-glass-shadow);
+  --glass-blur: 18px;
+  --glass-saturate: 1.35;
+  --glass-solid-bg: var(--surface);
+  --side-glass-bg: var(--raw-side-glass-bg);
+  --side-glass-border: var(--raw-side-glass-border);
+  --side-glass-highlight: var(--raw-side-glass-highlight);
+  --side-glass-shadow: var(--raw-side-glass-shadow);
+  --side-glass-solid-bg: var(--side-bg);
+  --side-indicator-bg: var(--raw-side-indicator-bg);
+  --side-indicator-border: var(--raw-side-indicator-border);
+  --side-indicator-highlight: var(--raw-side-indicator-highlight);
+  --side-indicator-shadow: var(--raw-side-indicator-shadow), inset 0 1px 0 var(--side-indicator-highlight);
+  --shell-glow-1: var(--raw-shell-glow-1);
+  --shell-glow-2: var(--raw-shell-glow-2);
+  --shell-glow-1-position: 16% 8%;
+  --shell-glow-2-position: 88% 0%;
+  --shell-glow-size: 52% 48%;
+
+  /* 侧栏导航滑块与拉伸 */
+  --nav-glass-radius: 20px;
+  --nav-indicator-radius: 12px;
+  --dur-nav-slide: 320ms;
+  --dur-nav-stretch: 360ms;
+  --nav-indicator-stretch-scale: 1.18;
+  --ease-nav-slide: cubic-bezier(0.22, 1, 0.36, 1);
+  --nav-item-hover-bg: var(--side-hover);
+  --nav-item-hover-bg-soft: color-mix(in srgb, var(--side-strong) 10%, transparent);
+
+  /* 顶栏搜索胶囊 */
+  --search-slot-width: min(520px, 52vw);
+  --search-slot-width-narrow: min(420px, 44vw);
+  --search-height: 36px;
+  --search-collapsed-width: min(236px, 30vw);
+  --search-radius: 999px;
+  --search-padding-x: 12px;
+  --search-gap: 8px;
+  --dur-search-open: 220ms;
+  --dur-search-close: 150ms;
+  --ease-search: cubic-bezier(0.22, 1, 0.36, 1);
+  --search-trigger-hover-bg: var(--glass-strong-bg);
+  --search-shadow-hover: var(--glass-shadow);
+
+  /* 玻璃分段控件 */
+  --seg-height: 34px;
+  --seg-padding: 3px;
+  --seg-radius: 999px;
+  --seg-bg: var(--surface);
+  --seg-border: var(--border-strong);
+  --seg-thumb-bg: var(--surface-2);
+  --seg-thumb-border: var(--brand-border);
+  --seg-thumb-highlight: var(--glass-highlight);
+  --seg-thumb-shadow: var(--shadow-1);
+  --seg-text: var(--muted);
+  --seg-text-active: var(--brand-strong);
+  --seg-font: var(--fs-sm);
+  --seg-padding-x: 10px;
+  --seg-gap: 4px;
+  --seg-active-weight: 600;
+  --seg-check-size: 12px;
+  --seg-check-color: var(--brand);
+  --seg-check-gap: 4px;
+  --seg-duration: 260ms;
+  --seg-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 案件详情页签指示线（仅轻微拉伸，不新增玻璃面板） */
+  --detail-tab-indicator-height: 2px;
+  --detail-tab-indicator-inset: 8px;
+  --detail-tab-indicator-from-scale: 0.35;
+
+  /* 首页 3D KPI 卡片组 */
+  --kpi-tilt-max: 5deg;
+  --kpi-perspective: 900px;
+  --kpi-fan-rot-1: -1.5deg;
+  --kpi-fan-rot-2: -0.5deg;
+  --kpi-fan-rot-3: 0.5deg;
+  --kpi-fan-rot-4: 1.5deg;
+  --kpi-fan-x-1: 22px;
+  --kpi-fan-x-2: 8px;
+  --kpi-fan-x-3: -8px;
+  --kpi-fan-x-4: -22px;
+  --kpi-fan-y-1: 2px;
+  --kpi-fan-y-2: 0px;
+  --kpi-fan-y-3: 1px;
+  --kpi-fan-y-4: 3px;
+  --kpi-fan-z-rest: 1;
+  --kpi-active-z: 5;
+  --kpi-spread-duration: 280ms;
+  --kpi-spread-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --kpi-tilt-duration: 90ms;
+  --kpi-shadow-lift: var(--raw-shadow-lift);
+  --kpi-shine-color: var(--raw-kpi-shine);
+  --kpi-shade-color: var(--raw-kpi-shade);
+  --kpi-shine-strength: 0.85;
+  --kpi-shade-strength: 1;
+  --kpi-shine-stop: 64%;
+  --kpi-header-gap: 8px;
+  --kpi-header-margin-top: 2px;
+  --kpi-header-margin-bottom: 6px;
+  --kpi-caption-size: var(--fs-xs);
+
+  /* AI 小助理开合、上下文摘要、附件与确认框 */
+  --dur-assistant-open: 280ms;
+  --dur-assistant-close: 180ms;
+  --dur-assistant-panel: 220ms;
+  --dur-assistant-body-close: 110ms;
+  --assistant-surface-delay: 50ms;
+  --assistant-title-delay: 110ms;
+  --assistant-enter-offset: 18px;
+  --ease-assistant-open: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-assistant-close: cubic-bezier(0.4, 0, 0.2, 1);
+  --assistant-edge-width: 10px;
+  --assistant-edge-bg: linear-gradient(90deg, var(--glass-highlight), transparent);
+  --assistant-edge-glow: inset 2px 0 0 var(--brand-border), 0 0 22px color-mix(in srgb, var(--brand) 28%, transparent);
+  --assistant-edge-opacity: 0.9;
+  --assistant-reading-bg: var(--surface);
+  --assistant-notice-z: var(--z-toast);
+  --assistant-notice-max-width: 340px;
+  --assistant-notice-radius: var(--r-md);
+  --assistant-notice-border: var(--border-strong);
+  --assistant-notice-shadow: var(--shadow-2);
+  --assistant-notice-bg: var(--surface);
+  --assistant-notice-gap: 10px;
+  --assistant-notice-padding-y: 8px;
+  --assistant-notice-padding-x: 12px;
+  --assistant-notice-min-height: 34px;
+  --assistant-context-gap: 6px;
+  --assistant-context-summary-radius: var(--r-sm);
+  --assistant-context-summary-padding-y: 6px;
+  --assistant-context-summary-padding-x: 8px;
+  --assistant-context-summary-bg: var(--surface-2);
+  --assistant-context-summary-border: var(--border);
+  --assistant-context-summary-hover-bg: var(--surface-3);
+  --assistant-context-chevron-size: 14px;
+  --assistant-context-chevron-duration: var(--dur-hover);
+  --assistant-context-panel-gap: 9px;
+  --assistant-context-panel-padding-top: 8px;
+  --assistant-controls-gap: 8px;
+  --assistant-controls-padding-y: 9px;
+  --assistant-controls-padding-x: 14px;
+  --assistant-attach-gap: 8px;
+  --assistant-attach-thumb-size: 42px;
+  --assistant-attach-radius: var(--r-sm);
+  --assistant-attach-bg: var(--surface-2);
+  --assistant-attach-border: var(--border);
+  --assistant-attach-meta-size: var(--fs-xs);
+  --assistant-attach-remove-size: 20px;
+  --assistant-attach-remove-radius: 50%;
+  --assistant-attach-remove-ink: var(--muted);
+  --assistant-attach-remove-bg-hover: var(--danger-bg);
+  --assistant-attach-remove-ink-hover: var(--danger);
+  --assistant-attachment-max-width: 150px;
+  --dur-attach-in: 180ms;
+  --attach-enter-offset: 4px;
+  --attach-delay-1: 0ms;
+  --attach-delay-2: 28ms;
+  --attach-delay-3: 56ms;
+  --attach-delay-4: 84ms;
+  --attach-delay-5: 112ms;
+  --attach-delay-6: 140ms;
+  --assistant-reject-bg: var(--danger-bg);
+  --assistant-reject-border: var(--danger-border);
+  --assistant-reject-ink: var(--danger);
+  --assistant-reject-radius: var(--r-sm);
+  --assistant-reject-padding: 8px 10px;
+  --assistant-reject-gap: 4px;
+  --assistant-drop-overlay-bg: color-mix(in srgb, var(--surface) 86%, var(--brand) 14%);
+  --assistant-drop-overlay-radius: var(--r-md);
+  --assistant-drop-overlay-glow: 0 0 0 2px var(--brand-border), 0 0 26px color-mix(in srgb, var(--brand) 28%, transparent);
+  --assistant-drop-card-size: 34px;
+  --assistant-drop-card-radius: var(--r-sm);
+  --assistant-drop-card-bg: var(--surface);
+  --assistant-drop-card-border: var(--brand-border);
+  --assistant-drop-card-shadow: var(--shadow-1);
+  --assistant-drop-card-offset: 7px;
+  --assistant-drop-card-tilt: 5deg;
+  --assistant-confirm-backdrop: var(--overlay);
+  --assistant-confirm-width: 430px;
+  --assistant-confirm-padding: 20px;
+  --assistant-confirm-radius: var(--r-md);
+  --assistant-confirm-bg: var(--surface);
+  --assistant-confirm-border: var(--border-strong);
+  --assistant-confirm-shadow: var(--shadow-2);
+  --assistant-confirm-gap: 12px;
+  --assistant-confirm-leading: 1.65;
+  --assistant-confirm-z: var(--z-modal);
+
   color: var(--ink);
   background: var(--bg);
   font-family: var(--font-ui);
@@ -726,6 +940,45 @@
   --menu-glass-border: var(--raw-d-menu-glass-border);
   --menu-glass-highlight: var(--raw-d-menu-glass-highlight);
 
+  /* 0.3.1 深色玻璃与 KPI 调校（独立调校，非浅色反转） */
+  --raw-d-glass-bg: rgba(20, 32, 29, 0.62);
+  --raw-d-glass-strong-bg: rgba(26, 40, 35, 0.8);
+  --raw-d-glass-border: rgba(104, 140, 129, 0.35);
+  --raw-d-glass-highlight: rgba(255, 255, 255, 0.14);
+  --raw-d-glass-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  --raw-d-side-glass-bg: rgba(9, 22, 19, 0.84);
+  --raw-d-side-glass-border: rgba(255, 255, 255, 0.1);
+  --raw-d-side-glass-highlight: rgba(255, 255, 255, 0.14);
+  --raw-d-side-glass-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --raw-d-side-indicator-bg: rgba(255, 255, 255, 0.1);
+  --raw-d-side-indicator-border: rgba(255, 255, 255, 0.18);
+  --raw-d-side-indicator-highlight: rgba(255, 255, 255, 0.22);
+  --raw-d-side-indicator-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  --raw-d-shell-glow-1: rgba(44, 90, 78, 0.45);
+  --raw-d-shell-glow-2: rgba(78, 205, 184, 0.1);
+  --raw-d-kpi-shine: rgba(255, 255, 255, 0.22);
+  --raw-d-kpi-shade: rgba(0, 0, 0, 0.28);
+  --raw-d-shadow-lift: 0 16px 36px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+
+  --glass-bg: var(--raw-d-glass-bg);
+  --glass-strong-bg: var(--raw-d-glass-strong-bg);
+  --glass-border: var(--raw-d-glass-border);
+  --glass-highlight: var(--raw-d-glass-highlight);
+  --glass-shadow: var(--raw-d-glass-shadow);
+  --side-glass-bg: var(--raw-d-side-glass-bg);
+  --side-glass-border: var(--raw-d-side-glass-border);
+  --side-glass-highlight: var(--raw-d-side-glass-highlight);
+  --side-glass-shadow: var(--raw-d-side-glass-shadow);
+  --side-indicator-bg: var(--raw-d-side-indicator-bg);
+  --side-indicator-border: var(--raw-d-side-indicator-border);
+  --side-indicator-highlight: var(--raw-d-side-indicator-highlight);
+  --side-indicator-shadow: var(--raw-d-side-indicator-shadow), inset 0 1px 0 var(--side-indicator-highlight);
+  --shell-glow-1: var(--raw-d-shell-glow-1);
+  --shell-glow-2: var(--raw-d-shell-glow-2);
+  --kpi-shadow-lift: var(--raw-d-shadow-lift);
+  --kpi-shine-color: var(--raw-d-kpi-shine);
+  --kpi-shade-color: var(--raw-d-kpi-shade);
+
   color: var(--ink);
   background: var(--bg);
 }
@@ -735,3 +988,26 @@
   color: var(--ink);
   background: var(--bg);
 }
+
+/* ==========================================================================
+   0.3.1 液态金属标题色板（只用于侧栏字标与首页“工作台”标题；Shader 从这些令牌读取颜色）
+   - brand：两种主题下都位于深色玻璃侧栏上，使用明亮金属色保证对比度；
+   - page：浅色主题在浅底上使用偏深金属色，深色主题使用偏亮金属色。
+   ========================================================================== */
+.liquid-metal-title[data-metal-variant="brand"][data-material="silver"] { --metal-c1: #8e9ea6; --metal-c2: #f6fbfa; --metal-c3: #aebbc2; --metal-c4: #ffffff; }
+.liquid-metal-title[data-metal-variant="brand"][data-material="blue"] { --metal-c1: #7fb6d9; --metal-c2: #eaf6ff; --metal-c3: #5c93b8; --metal-c4: #ffffff; }
+.liquid-metal-title[data-metal-variant="brand"][data-material="amber"] { --metal-c1: #c89a4a; --metal-c2: #fff1c9; --metal-c3: #a87b34; --metal-c4: #fff9e8; }
+.liquid-metal-title[data-metal-variant="brand"][data-material="pearl"] { --metal-c1: #d6c7d9; --metal-c2: #ffffff; --metal-c3: #b9c9dc; --metal-c4: #fdf6ff; }
+.liquid-metal-title[data-metal-variant="brand"][data-material="off"] { --metal-c1: currentColor; --metal-c2: currentColor; --metal-c3: currentColor; --metal-c4: currentColor; }
+
+.liquid-metal-title[data-metal-variant="page"][data-material="silver"] { --metal-c1: #1b2b27; --metal-c2: #4f655e; --metal-c3: #2a403a; --metal-c4: #7d938c; }
+.liquid-metal-title[data-metal-variant="page"][data-material="blue"] { --metal-c1: #1c3f5a; --metal-c2: #3d6f93; --metal-c3: #234b68; --metal-c4: #6f9dbb; }
+.liquid-metal-title[data-metal-variant="page"][data-material="amber"] { --metal-c1: #5a3c0c; --metal-c2: #a06a1a; --metal-c3: #6e4a12; --metal-c4: #c08a35; }
+.liquid-metal-title[data-metal-variant="page"][data-material="pearl"] { --metal-c1: #3f3a4d; --metal-c2: #7a6f8c; --metal-c3: #4e5d70; --metal-c4: #8f9caf; }
+.liquid-metal-title[data-metal-variant="page"][data-material="off"] { --metal-c1: currentColor; --metal-c2: currentColor; --metal-c3: currentColor; --metal-c4: currentColor; }
+
+[data-theme="dark"] .liquid-metal-title[data-metal-variant="page"][data-material="silver"] { --metal-c1: #9fb0b8; --metal-c2: #f5f9fa; --metal-c3: #b7c6cc; --metal-c4: #ffffff; }
+[data-theme="dark"] .liquid-metal-title[data-metal-variant="page"][data-material="blue"] { --metal-c1: #7cb4dd; --metal-c2: #e6f4ff; --metal-c3: #5c93b8; --metal-c4: #ffffff; }
+[data-theme="dark"] .liquid-metal-title[data-metal-variant="page"][data-material="amber"] { --metal-c1: #d9a84e; --metal-c2: #fff0c2; --metal-c3: #b58433; --metal-c4: #fff7dd; }
+[data-theme="dark"] .liquid-metal-title[data-metal-variant="page"][data-material="pearl"] { --metal-c1: #cbbfd6; --metal-c2: #ffffff; --metal-c3: #b8c8dd; --metal-c4: #f7f1ff; }
+[data-theme="dark"] .liquid-metal-title[data-metal-variant="page"][data-material="off"] { --metal-c1: currentColor; --metal-c2: currentColor; --metal-c3: currentColor; --metal-c4: currentColor; }

@@ -34,9 +34,22 @@ function buildRequestBody(options: ChatRequestOptions, stream: boolean): Record<
   const profile = getAiProviderProfile(provider);
   const capabilities = resolveModelOption(provider, options.model);
   const isOpenAi = profile.protocol === 'openai';
-  const messages = isOpenAi
-    ? options.messages.map((message) => message.role === 'system' ? { role: 'developer', content: message.content } : message)
-    : options.messages;
+  const images = options.images ?? [];
+  let lastUserIndex = -1;
+  options.messages.forEach((message, index) => { if (message.role === 'user') lastUserIndex = index; });
+  const messages = options.messages.map((message, index) => {
+    const withImage = images.length > 0 && index === lastUserIndex && message.role === 'user';
+    if (isOpenAi && message.role === 'system') return { role: 'developer', content: message.content };
+    if (!withImage) return message;
+    // OpenAI 兼容 Chat Completions 多模态消息：文本块 + image_url（data URL 内联 base64）。
+    return {
+      role: message.role,
+      content: [
+        { type: 'text', text: message.content },
+        ...images.map((image) => ({ type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.dataBase64}` } }))
+      ]
+    };
+  });
   return {
     model: options.model,
     messages,

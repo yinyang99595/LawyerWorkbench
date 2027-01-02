@@ -29,13 +29,14 @@ import {
   assistantRulesSaveSchema,
   type AssistantRulesView
 } from '../../shared/assistant-rules';
-import { DEEPSEEK_MODEL_OPTIONS, providerConnectionLabel, type AiErrorCategory, type AiModelOption, type AiProviderId } from '../../shared/ai';
+import { DEEPSEEK_MODEL_OPTIONS, providerConnectionLabel, type AiErrorCategory, type AiImageInput, type AiModelOption, type AiProviderId } from '../../shared/ai';
 import { SEARCH_SOURCE_TYPES, type SearchIndexSummary } from '../../shared/search';
 import { AiClient } from '../ai/ai-client';
 import { AiRequestError } from '../ai/ai-errors';
 import type { DatabaseService, SqlParameter } from '../database/database-connection';
 import type { ApplicationLogger } from '../logging/logger';
 import { CitationValidator } from './citation-validator';
+import { validateRequestImages } from './image-input-validator';
 import type { RetrievalService } from './retrieval-service';
 import type { SearchIndexService } from './search-index-service';
 import { ToolExecutionError, type ToolCallResult, type ToolContext, type ToolRegistry } from './tool-registry';
@@ -61,6 +62,7 @@ interface StreamClientLike {
     apiKey: string;
     model: string;
     messages: Array<{ role: 'system' | 'user'; content: string }>;
+    images?: AiImageInput[];
     maxTokens: number;
     signal?: AbortSignal;
     timeoutMs?: number;
@@ -85,6 +87,8 @@ interface StoredCitations {
   citedNumbers: number[];
   invalidNumbers: number[];
   unverifiedCount: number;
+  /** 用户消息只记录本次附带图片张数；不保存图片内容、缩略图或文件名。 */
+  imageCount: number;
 }
 
 const storedSourceSchema = z.object({
@@ -104,7 +108,8 @@ const storedCitationsSchema = z.object({
   sources: z.array(storedSourceSchema).optional().default([]),
   citedNumbers: z.array(z.number().int()).optional().default([]),
   invalidNumbers: z.array(z.number().int()).optional().default([]),
-  unverifiedCount: z.number().int().optional().default(0)
+  unverifiedCount: z.number().int().optional().default(0),
+  imageCount: z.number().int().min(0).max(6).optional().default(0)
 });
 
 
@@ -378,6 +383,7 @@ export class AssistantOrchestrator {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt }
         ],
+        images: request.images,
         maxTokens: 1800,
         signal: controller.signal,
         timeoutMs: 180_000,
@@ -433,10 +439,13 @@ export class AssistantOrchestrator {
     const now = this.clock();
     const context = await this.validateRequestContext(request);
     const explicitSelection = request.selectedDocumentIds.length > 0 || request.selectedEvidenceIds.length > 0;
-    const localOnly = !explicitSelection && isLocalLookupQuery(request.query);
+    // 带图片时视为生成请求，不落入纯本地日程/待办查询快捷路径。
+    const localOnly = request.images.length === 0 && !explicitSelection && isLocalLookupQuery(request.query);
     if (!localOnly && config.models.length > 0 && !config.models.some((item) => item.value === request.model)) {
       throw new ToolExecutionError(`所选模型不属于当前生效的 ${config.displayName}，请重新打开 AI 小助理。`, 'validation');
     }
+    // 网络调用前的强制校验：模型能力、数量、单张与总大小、真实类型（拒绝 SVG 与伪造 MIME）。
+    validateRequestImages(config.provider, request.model, request.images);
     let mode: 'local' | 'deepseek' = localOnly ? 'local' : 'deepseek';
     const toolResults: ToolCallResult[] = [];
     let localAnswer: string | null = null;
@@ -567,7 +576,8 @@ export class AssistantOrchestrator {
       sources: prepared.sources,
       citedNumbers: validation.citedNumbers,
       invalidNumbers: validation.invalidNumbers,
-      unverifiedCount: validation.unverifiedCount
+      unverifiedCount: validation.unverifiedCount,
+      imageCount: request.images.length
     };
     const exchange = await this.createExchange(request, prepared, {
       content: validation.sanitizedText,
@@ -604,8 +614,17 @@ export class AssistantOrchestrator {
       sources: prepared.sources,
       citedNumbers: [],
       invalidNumbers: [],
-      unverifiedCount: 0
+      unverifiedCount: 0,
+      imageCount: 0
     } satisfies StoredCitations);
+    const userCitations = request.images.length > 0 ? JSON.stringify({
+      mode: 'deepseek',
+      sources: [],
+      citedNumbers: [],
+      invalidNumbers: [],
+      unverifiedCount: 0,
+      imageCount: request.images.length
+    } satisfies StoredCitations) : null;
     return this.database.transaction((tx) => {
       const existing = tx.select<{ id: string }>(
         'SELECT id FROM assistant_threads WHERE deleted_at IS NULL AND scope_case_id IS ? ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1',
@@ -622,8 +641,8 @@ export class AssistantOrchestrator {
         );
       }
       tx.run(
-        "INSERT INTO assistant_messages (id, thread_id, role, content, status, citations_json, created_at, updated_at) VALUES (?, ?, 'user', ?, 'complete', NULL, ?, ?)",
-        [userId, threadId, request.query, now, now]
+        "INSERT INTO assistant_messages (id, thread_id, role, content, status, citations_json, created_at, updated_at) VALUES (?, ?, 'user', ?, 'complete', ?, ?, ?)",
+        [userId, threadId, request.query, userCitations, now, now]
       );
       tx.run(
         'INSERT INTO assistant_messages (id, thread_id, role, content, status, citations_json, created_at, updated_at) VALUES (?, ?, \'assistant\', ?, ?, ?, ?, ?)',
@@ -647,7 +666,8 @@ export class AssistantOrchestrator {
       sources,
       citedNumbers: validation.citedNumbers,
       invalidNumbers: validation.invalidNumbers,
-      unverifiedCount: validation.unverifiedCount
+      unverifiedCount: validation.unverifiedCount,
+      imageCount: 0
     };
     await this.database.transaction((tx) => {
       tx.run(
@@ -703,6 +723,7 @@ export class AssistantOrchestrator {
       citedNumbers: role === 'user' ? [] : stored.citedNumbers,
       invalidNumbers: role === 'user' ? [] : stored.invalidNumbers,
       unverifiedCount: role === 'user' ? 0 : stored.unverifiedCount,
+      ...(role === 'user' && stored.imageCount > 0 ? { imageCount: stored.imageCount } : {}),
       createdAt: text(row.created_at)
     };
   }
@@ -715,7 +736,8 @@ function toRequest(payload: AssistantStartPayload): AssistantRequest {
     query: payload.query,
     model: payload.model,
     selectedDocumentIds: payload.selectedDocumentIds,
-    selectedEvidenceIds: payload.selectedEvidenceIds
+    selectedEvidenceIds: payload.selectedEvidenceIds,
+    images: payload.images
   };
 }
 
@@ -843,7 +865,7 @@ function sourceLabel(source: AssistantSource): string {
 }
 
 function parseStoredCitations(raw: string | null): StoredCitations {
-  if (!raw) return { mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0 };
+  if (!raw) return { mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, imageCount: 0 };
   try {
     const parsed = storedCitationsSchema.parse(JSON.parse(raw));
     return {
@@ -851,10 +873,11 @@ function parseStoredCitations(raw: string | null): StoredCitations {
       sources: parsed.sources,
       citedNumbers: parsed.citedNumbers,
       invalidNumbers: parsed.invalidNumbers,
-      unverifiedCount: parsed.unverifiedCount
+      unverifiedCount: parsed.unverifiedCount,
+      imageCount: parsed.imageCount
     };
   } catch {
-    return { mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0 };
+    return { mode: 'deepseek', sources: [], citedNumbers: [], invalidNumbers: [], unverifiedCount: 0, imageCount: 0 };
   }
 }
 

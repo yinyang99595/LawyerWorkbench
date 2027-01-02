@@ -1,5 +1,6 @@
-import { type AnimationEvent, type ReactElement, useState } from 'react';
+import { type AnimationEvent, type CSSProperties, type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { LiquidMetalTitle } from './liquid-metal-title';
 
 export type NavIconKind = 'dashboard' | 'briefcase' | 'users' | 'file' | 'folder' | 'calendar' | 'settings';
 
@@ -152,6 +153,7 @@ function NavItem({ item }: { item: SidebarNavItem }): ReactElement {
   return <button
     type="button"
     className={item.active ? 'nav-item active' : 'nav-item'}
+    data-nav-id={item.id}
     aria-current={item.active ? 'page' : undefined}
     title={item.title}
     onClick={activate}
@@ -161,10 +163,82 @@ function NavItem({ item }: { item: SidebarNavItem }): ReactElement {
   </button>;
 }
 
+interface IndicatorGeometry {
+  top: number;
+  height: number;
+}
+
 export function SidebarNav({ items, footerItems }: SidebarNavProps): ReactElement {
-  return <aside className="sidebar" aria-label="主导航">
-    <div className="brand"><ShieldCheck size={22} aria-hidden="true" /><span>律师工作台</span></div>
-    <nav aria-label="主导航">{items.map((item) => <NavItem key={item.id} item={item} />)}</nav>
-    <div className="sidebar-footer">{footerItems.map((item) => <NavItem key={item.id} item={item} />)}</div>
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [indicator, setIndicator] = useState<IndicatorGeometry>({ top: 0, height: 0 });
+  const [measured, setMeasured] = useState(false);
+  const [animate, setAnimate] = useState(false);
+  const [stretchKey, setStretchKey] = useState(0);
+  const activeId = [...items, ...footerItems].find((item) => item.active)?.id ?? '';
+  const previousActiveIdRef = useRef(activeId);
+
+  useEffect(() => {
+    if (previousActiveIdRef.current === activeId) return;
+    previousActiveIdRef.current = activeId;
+    setStretchKey((value) => value + 1);
+  }, [activeId]);
+
+  const measure = useCallback(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const target = shell.querySelector<HTMLElement>(`.nav-item[data-nav-id="${activeId}"]`);
+    if (!target || typeof target.getBoundingClientRect !== 'function') return;
+    const shellRect = shell.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    setIndicator({ top: rect.top - shellRect.top, height: rect.height });
+    setMeasured(true);
+  }, [activeId]);
+
+  useLayoutEffect(() => {
+    measure();
+  }, [measure, items, footerItems]);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return undefined;
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(() => measure());
+      observer.observe(shell);
+    }
+    window.addEventListener('resize', measure);
+    if (document.fonts?.ready) void document.fonts.ready.then(() => measure()).catch(() => undefined);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure]);
+
+  // 首次测量完成后再启用滑动过渡，避免首屏从顶部滑到当前项。
+  useEffect(() => {
+    if (!measured) return undefined;
+    const frame = window.requestAnimationFrame(() => setAnimate(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [measured]);
+
+  const indicatorStyle = {
+    '--nav-indicator-y': `${indicator.top}px`,
+    '--nav-indicator-h': `${indicator.height}px`
+  } as CSSProperties;
+
+  return <aside className="sidebar" aria-label="主导航" data-glass-surface="sidebar">
+    <div className="brand"><ShieldCheck size={22} aria-hidden="true" /><LiquidMetalTitle text="律师工作台" variant="brand" /></div>
+    <div className="sidebar-nav-shell" ref={shellRef}>
+      <span
+        className="nav-indicator"
+        aria-hidden="true"
+        data-ready={measured ? 'true' : 'false'}
+        data-animate={animate ? 'true' : 'false'}
+        style={indicatorStyle}
+      ><span key={stretchKey} className="nav-indicator-fill" /></span>
+      <nav aria-label="主导航">{items.map((item) => <NavItem key={item.id} item={item} />)}</nav>
+      <div className="sidebar-footer">{footerItems.map((item) => <NavItem key={item.id} item={item} />)}</div>
+    </div>
   </aside>;
 }

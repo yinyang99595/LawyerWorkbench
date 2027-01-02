@@ -7,6 +7,7 @@ import { CaseTable } from './case-table';
 import { CaseDetail } from './case-detail';
 import { useSimpleMenu } from '../components/use-simple-menu';
 import { IconTooltipButton } from '../components/icon-tooltip';
+import { GlassSegmented } from '../components/glass-segmented';
 
 const MIN_RAIL_WIDTH = 220;
 const MAX_RAIL_WIDTH = 560;
@@ -237,10 +238,16 @@ export function CaseWorkspace({ selected, detailTab, targetId, backLabel, refres
           >{tabNames[id] ?? '案件'}</button>)}
         </span>}
       </span>}
-      <span className="workspace-mode-switch" role="group" aria-label="案件视图模式">
-        <button type="button" className={viewMode === 'list' ? 'mode-button active' : 'mode-button'} aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}>列表视图</button>
-        <button type="button" className={viewMode === 'table' ? 'mode-button active' : 'mode-button'} aria-pressed={viewMode === 'table'} onClick={() => setViewMode('table')}>表格视图</button>
-      </span>
+      <GlassSegmented<'list' | 'table'>
+        className="workspace-mode-switch"
+        ariaLabel="案件视图模式"
+        value={viewMode}
+        options={[
+          { value: 'list', label: '列表视图' },
+          { value: 'table', label: '表格视图' }
+        ]}
+        onChange={setViewMode}
+      />
     </div>
     {tabAlert && <p className="tab-alert" role="alert">{tabAlert}</p>}
     {viewMode === 'table' ? <div className="workspace-table-mode">

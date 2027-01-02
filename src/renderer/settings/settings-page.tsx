@@ -1,7 +1,7 @@
 import { type ReactElement, useEffect, useState } from 'react';
 import { UpdatePanel } from '../components/update-panel';
 import { CustomSelect } from '../components/custom-select';
-import { useOptionalTheme, useThemeControllerState, type ThemeController, type ThemePreference, type ThemeTransition } from '../theme/theme-state';
+import { useOptionalTheme, useThemeControllerState, type ThemeController, type ThemePreference, type ThemeTransition, type TitleMaterial } from '../theme/theme-state';
 import { DatabaseBackup, Settings } from 'lucide-react';
 import type { BackupSummary } from '../../shared/settings';
 import { AiSettingsPanel } from './ai-settings-panel';
@@ -25,6 +25,22 @@ const THEME_TRANSITION_OPTIONS: Array<{ value: ThemeTransition; label: string }>
   { value: 'ink', label: '水墨扩散（默认）' },
   { value: 'icon', label: '图标轻切换' }
 ];
+
+const TITLE_MATERIAL_OPTIONS: Array<{ value: TitleMaterial; label: string }> = [
+  { value: 'silver', label: '银色（默认）' },
+  { value: 'blue', label: '蓝色' },
+  { value: 'amber', label: '琥珀色' },
+  { value: 'pearl', label: '珠光' },
+  { value: 'off', label: '关闭' }
+];
+
+const TITLE_MATERIAL_LABELS: Record<TitleMaterial, string> = {
+  silver: '银色',
+  blue: '蓝色',
+  amber: '琥珀色',
+  pearl: '珠光',
+  off: '关闭'
+};
 
 function dataError(reason: unknown): string {
   const message = reason instanceof Error ? reason.message.split('Error: ').pop() : undefined;
@@ -82,6 +98,14 @@ function SettingsPageContent({ onRead, onChoice, available, theme, focusSection,
     } catch { setError('动画切换设置保存失败，请稍后重试。'); } finally { setWorking(false); }
   };
 
+  const changeTitleMaterial = async (next: TitleMaterial) => {
+    setWorking(true); setError(undefined); setMessage(undefined);
+    try {
+      await theme.setTitleMaterial(next);
+      setMessage(next === 'off' ? '标题材质已关闭，标题恢复为普通文字。' : `标题材质已设为${TITLE_MATERIAL_LABELS[next]}。`);
+    } catch { setError('标题材质设置保存失败，请稍后重试。'); } finally { setWorking(false); }
+  };
+
   const createBackup = async () => {
     setWorking(true); setOperation('backup'); setError(undefined); setMessage(undefined);
     try {
@@ -101,7 +125,7 @@ function SettingsPageContent({ onRead, onChoice, available, theme, focusSection,
 
   return <section className="case-list-page"><div className="page-heading"><div><p className="eyebrow">应用与数据</p><h1>设置</h1></div></div>
     {error && <p className="form-error">{error}</p>}{message && <p className="subtle-empty">{message}</p>}
-    {!loaded ? <p className="table-message">正在加载设置...</p> : <><section className="form-section"><div className="section-title"><h2><Settings size={17} /> 常规</h2></div>
+    {!loaded ? <p className="table-message">正在加载设置...</p> : <><section className="form-section"><div className="section-title"><h2><Settings size={17} /> 外观</h2></div>
       <label className="field">主题
         <CustomSelect
           className="settings-theme-select"
@@ -123,7 +147,18 @@ function SettingsPageContent({ onRead, onChoice, available, theme, focusSection,
           onChange={(next) => { void changeThemeTransition(next as ThemeTransition); }}
         />
       </label>
-      <p className="subtle-empty">“水墨扩散”从点击位置展开新主题；“图标轻切换”只让按钮内的日 / 月图标轻微过渡。系统要求减少动效时自动改为即时切换。</p></section>
+      <p className="subtle-empty">“水墨扩散”从点击位置展开新主题；“图标轻切换”只让按钮内的日 / 月图标轻微过渡。系统要求减少动效时自动改为即时切换。</p>
+      <label className="field">标题材质
+        <CustomSelect
+          className="settings-theme-select"
+          aria-label="液态金属标题材质"
+          value={theme.titleMaterial}
+          options={TITLE_MATERIAL_OPTIONS}
+          disabled={working}
+          onChange={(next) => { void changeTitleMaterial(next as TitleMaterial); }}
+        />
+      </label>
+      <p className="subtle-empty">仅用于侧栏“律师工作台”字标与首页“工作台”标题，正文、表格、表单和法律内容不使用。默认银色，即时生效并保留到下次启动；减少动效时静止显示，图形加速不可用时退回静态金属渐变。</p></section>
       <AiSettingsPanel />
       <AssistantRulesSettingsPanel />
       <section className="form-section"><div className="section-title"><h2><DatabaseBackup size={17} /> 数据备份</h2></div><p className="subtle-empty">备份会包含本地数据库、受控文件和应用配置，并保存在当前用户的数据目录。普通 ZIP 备份未经加密，请妥善保管；软件不会自动上传或分享备份。</p>

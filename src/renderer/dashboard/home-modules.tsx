@@ -1,4 +1,4 @@
-import { type ReactElement, useState } from 'react';
+import { type FocusEvent as ReactFocusEvent, type PointerEvent as ReactPointerEvent, type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 import { BriefcaseBusiness, Clock, FolderOpen, Target, Users } from 'lucide-react';
 import type { CaseDashboard, CaseRecord } from '../../shared/cases';
 import type { ClientDashboard } from '../../shared/clients';
@@ -6,6 +6,7 @@ import type { DocumentRecord } from '../../shared/documents';
 import { actions, type QuickAction, type Visit } from '../components/quick-actions';
 import type { CaseDetailTab } from '../cases/case-detail';
 import { hearingLabel } from '../cases/date-labels';
+import { prefersReducedMotion } from '../components/motion';
 import type { VisitResumeInfo } from './visit-resume';
 
 export type DashboardVisit = Visit & { name: string; resume?: VisitResumeInfo };
@@ -69,8 +70,11 @@ function TaskRow({ task, today, handlers, busyTaskIds }: { task: CaseDashboard['
 }
 
 /**
- * 首屏固定的 4 枚紧凑 KPI 磁贴(方案 D)。
- * 今日期限磁贴在确有到期事项时才使用警示样式,避免"0 也报警"的噪音。
+ * 首屏固定的 4 枚 KPI 卡片组（不新增虚构卡片与演示数据）。
+ * - 常态轻微扇形叠放，全部数字/标签/风险提示保持完整可读；
+ * - 鼠标移入或键盘焦点进入卡片区时展开成整行；指针移动最多倾斜约 5°（rAF 合并，直接写 CSS 变量，不触发 React 重渲染）；
+ * - 触摸/键盘提供明确的“展开 / 收拢卡片”按钮；点击卡片仍进入原来的案件、任务或客户页面；
+ * - 窄窗口与减少动效时由 CSS 直接平铺网格，不重叠、不截断，JS 亦不启用倾斜。
  */
 export function HomeKpiTiles({ data, handlers }: ModuleProps): ReactElement {
   const dashboard = data.dashboard;
@@ -84,27 +88,177 @@ export function HomeKpiTiles({ data, handlers }: ModuleProps): ReactElement {
   const nextDue = deadlines.filter((task) => task.dueDate > today)[0];
   const recentClientCount = clients?.recentUpdatedClients?.length ?? 0;
   const openTasks = handlers.onOpenTasks ?? handlers.onBrowse;
-  return <div className="kpi-row">
-    <button type="button" className="kpi-tile" onClick={handlers.onBrowse}>
-      <span className="kpi-label"><BriefcaseBusiness size={14} aria-hidden="true" /> 在办案件</span>
-      <span className="kpi-value">{dashboard?.currentCaseCount ?? 0}</span>
-      <span className="kpi-sub">进行中 {dashboard?.inProgressCaseCount ?? 0} 件</span>
-    </button>
-    <button type="button" className={todayCount > 0 ? 'kpi-tile hot' : overdue > 0 ? 'kpi-tile alert' : 'kpi-tile'} onClick={openTasks}>
-      <span className="kpi-label"><Clock size={14} aria-hidden="true" /> 今日期限{overdue > 0 && <em className="kpi-flag">逾期 {overdue}</em>}</span>
-      <span className="kpi-value">{todayCount}</span>
-      <span className="kpi-sub">{todayCount > 0 ? '最早 ' + (earliest?.dueDate ?? '') : '今日暂无到期期限'}</span>
-    </button>
-    <button type="button" className="kpi-tile" onClick={openTasks}>
-      <span className="kpi-label"><Target size={14} aria-hidden="true" /> 7 天内到期</span>
-      <span className="kpi-value">{upcoming}</span>
-      <span className="kpi-sub">{upcoming > 0 ? '最近 ' + (nextDue?.dueDate ?? '') : '近七天无到期事项'}</span>
-    </button>
-    <button type="button" className="kpi-tile" onClick={handlers.onBrowseClients}>
-      <span className="kpi-label"><Users size={14} aria-hidden="true" /> 客户总数</span>
-      <span className="kpi-value">{clients?.totalClientCount ?? 0}</span>
-      <span className="kpi-sub">{recentClientCount > 0 ? '近期更新 ' + recentClientCount + ' 位' : '暂无近期更新'}</span>
-    </button>
+
+  const [manualExpanded, setManualExpanded] = useState(false);
+  const [hoverExpanded, setHoverExpanded] = useState(false);
+  const [focusExpanded, setFocusExpanded] = useState(false);
+  const expanded = manualExpanded || hoverExpanded || focusExpanded;
+  const deckRef = useRef<HTMLDivElement>(null);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const frameRef = useRef<number | undefined>(undefined);
+  const pendingMoveRef = useRef<{ card: HTMLElement; x: number; y: number } | null>(null);
+  const lastCardRef = useRef<HTMLElement | null>(null);
+
+  const resetTilt = useCallback((card: HTMLElement | null | undefined) => {
+    if (!card) return;
+    card.style.setProperty('--kpi-tilt-x', '0deg');
+    card.style.setProperty('--kpi-tilt-y', '0deg');
+    card.style.setProperty('--kpi-shine-x', '50%');
+    card.style.setProperty('--kpi-shine-y', '50%');
+    card.style.setProperty('--kpi-shade-x', '50%');
+    delete card.dataset.tilting;
+  }, []);
+
+  const resetAllTilt = useCallback(() => {
+    const deck = deckRef.current;
+    if (!deck) return;
+    deck.querySelectorAll<HTMLElement>('.kpi-tile').forEach((card) => resetTilt(card));
+    lastCardRef.current = null;
+  }, [resetTilt]);
+
+  useEffect(() => {
+    if (expanded) return;
+    pendingMoveRef.current = null;
+    if (frameRef.current !== undefined) {
+      window.cancelAnimationFrame(frameRef.current);
+      frameRef.current = undefined;
+    }
+    resetAllTilt();
+  }, [expanded, resetAllTilt]);
+
+  useEffect(() => () => {
+    if (frameRef.current !== undefined) window.cancelAnimationFrame(frameRef.current);
+  }, []);
+
+  const tiltAllowed = (): boolean => {
+    if (prefersReducedMotion()) return false;
+    if (typeof window !== 'undefined' && window.innerWidth <= 1080) return false;
+    return true;
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch' || !expandedRef.current || !tiltAllowed()) return;
+    const card = (event.target as Element | null)?.closest?.('.kpi-tile') as HTMLElement | null;
+    if (!card) return;
+    if (lastCardRef.current && lastCardRef.current !== card) resetTilt(lastCardRef.current);
+    lastCardRef.current = card;
+    pendingMoveRef.current = { card, x: event.clientX, y: event.clientY };
+    if (frameRef.current !== undefined) return;
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = undefined;
+      const pending = pendingMoveRef.current;
+      pendingMoveRef.current = null;
+      if (!pending || !pending.card.isConnected) return;
+      const rect = pending.card.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const clamp = (value: number) => Math.max(-0.5, Math.min(0.5, value));
+      const dx = clamp((pending.x - rect.left) / rect.width - 0.5);
+      const dy = clamp((pending.y - rect.top) / rect.height - 0.5);
+      const token = typeof window !== 'undefined' ? window.getComputedStyle(pending.card).getPropertyValue('--kpi-tilt-max').trim() : '';
+      const maxTilt = Number.parseFloat(token) || 5;
+      pending.card.style.setProperty('--kpi-tilt-x', `${(-dy * 2 * maxTilt).toFixed(2)}deg`);
+      pending.card.style.setProperty('--kpi-tilt-y', `${(dx * 2 * maxTilt).toFixed(2)}deg`);
+      pending.card.style.setProperty('--kpi-shine-x', `${((dx + 0.5) * 100).toFixed(1)}%`);
+      pending.card.style.setProperty('--kpi-shine-y', `${((dy + 0.5) * 100).toFixed(1)}%`);
+      pending.card.style.setProperty('--kpi-shade-x', `${((0.5 - dx) * 100).toFixed(1)}%`);
+      pending.card.dataset.tilting = 'true';
+    });
+  };
+
+  const handlePointerLeave = () => {
+    setHoverExpanded(false);
+    pendingMoveRef.current = null;
+    if (frameRef.current !== undefined) {
+      window.cancelAnimationFrame(frameRef.current);
+      frameRef.current = undefined;
+    }
+    resetAllTilt();
+  };
+
+  const handleFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const target = event.target as Element | null;
+    if (target?.closest?.('.kpi-tile')) setFocusExpanded(true);
+  };
+
+  const handleBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget as Element | null;
+    if (!next || !deckRef.current?.contains(next) || !next.closest?.('.kpi-tile')) setFocusExpanded(false);
+  };
+
+  const cards: Array<{ key: string; className: string; onClick(): void; content: ReactElement }> = [
+    {
+      key: 'cases',
+      className: 'kpi-tile',
+      onClick: handlers.onBrowse,
+      content: <>
+        <span className="kpi-label"><BriefcaseBusiness size={14} aria-hidden="true" /> 在办案件</span>
+        <span className="kpi-value">{dashboard?.currentCaseCount ?? 0}</span>
+        <span className="kpi-sub">进行中 {dashboard?.inProgressCaseCount ?? 0} 件</span>
+      </>
+    },
+    {
+      key: 'today',
+      className: todayCount > 0 ? 'kpi-tile hot' : overdue > 0 ? 'kpi-tile alert' : 'kpi-tile',
+      onClick: openTasks,
+      content: <>
+        <span className="kpi-label"><Clock size={14} aria-hidden="true" /> 今日期限{overdue > 0 && <em className="kpi-flag">逾期 {overdue}</em>}</span>
+        <span className="kpi-value">{todayCount}</span>
+        <span className="kpi-sub">{todayCount > 0 ? '最早 ' + (earliest?.dueDate ?? '') : '今日暂无到期期限'}</span>
+      </>
+    },
+    {
+      key: 'upcoming',
+      className: 'kpi-tile',
+      onClick: openTasks,
+      content: <>
+        <span className="kpi-label"><Target size={14} aria-hidden="true" /> 7 天内到期</span>
+        <span className="kpi-value">{upcoming}</span>
+        <span className="kpi-sub">{upcoming > 0 ? '最近 ' + (nextDue?.dueDate ?? '') : '近七天无到期事项'}</span>
+      </>
+    },
+    {
+      key: 'clients',
+      className: 'kpi-tile',
+      onClick: handlers.onBrowseClients,
+      content: <>
+        <span className="kpi-label"><Users size={14} aria-hidden="true" /> 客户总数</span>
+        <span className="kpi-value">{clients?.totalClientCount ?? 0}</span>
+        <span className="kpi-sub">{recentClientCount > 0 ? '近期更新 ' + recentClientCount + ' 位' : '暂无近期更新'}</span>
+      </>
+    }
+  ];
+
+  return <div className="kpi-deck" data-expanded={expanded ? 'true' : 'false'}>
+    <div className="kpi-deck-header">
+      <span className="kpi-deck-caption">关键指标</span>
+      <button
+        type="button"
+        className="text-button kpi-deck-toggle"
+        aria-expanded={expanded}
+        aria-controls="home-kpi-cards"
+        onClick={() => setManualExpanded((value) => !value)}
+      >{expanded ? '收拢卡片' : '展开卡片'}</button>
+    </div>
+    <div
+      id="home-kpi-cards"
+      className="kpi-row"
+      ref={deckRef}
+      data-expanded={expanded ? 'true' : 'false'}
+      onPointerEnter={(event) => { if (event.pointerType !== 'touch') setHoverExpanded(true); }}
+      onPointerLeave={handlePointerLeave}
+      onPointerMove={handlePointerMove}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+    >
+      {cards.map((card, index) => <button
+        key={card.key}
+        type="button"
+        className={card.className}
+        data-kpi-index={index + 1}
+        onClick={card.onClick}
+      >{card.content}</button>)}
+    </div>
   </div>;
 }
 

@@ -162,9 +162,23 @@ export function buildGeminiRequestBody(options: ChatRequestOptions, stream: bool
   const provider = options.provider ?? 'gemini';
   const capability = resolveModelOption(provider, options.model);
   const system = options.messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n\n');
-  const contents = options.messages
-    .filter((message) => message.role !== 'system')
-    .map((message) => ({ role: 'user', parts: [{ text: message.content }] }));
+  const images = options.images ?? [];
+  const nonSystem = options.messages.filter((message) => message.role !== 'system');
+  let lastUserIndex = -1;
+  nonSystem.forEach((message, index) => { if (message.role === 'user') lastUserIndex = index; });
+  const contents = nonSystem.map((message, index) => {
+    if (images.length > 0 && index === lastUserIndex) {
+      // Gemini 原生 generateContent：图片以 inlineData（mimeType + base64）part 内联发送。
+      return {
+        role: 'user',
+        parts: [
+          ...images.map((image) => ({ inlineData: { mimeType: image.mediaType, data: image.dataBase64 } })),
+          { text: message.content }
+        ]
+      };
+    }
+    return { role: 'user', parts: [{ text: message.content }] };
+  });
   const generationConfig: Record<string, unknown> = { maxOutputTokens: options.maxTokens };
   if (!stream && options.responseFormatJson) generationConfig.responseMimeType = 'application/json';
   if (capability.supportsThinkingLevel) generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };

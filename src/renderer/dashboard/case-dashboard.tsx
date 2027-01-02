@@ -11,6 +11,7 @@ import { DeadlinesModule, HearingsModule, HomeKpiTiles, QuickActionsModule, Rece
 import { resolveVisitResume } from './visit-resume';
 import { SkeletonList, useDelayedLoading } from '../components/skeleton';
 import { prefersReducedMotion } from '../components/motion';
+import { LiquidMetalTitle } from '../components/liquid-metal-title';
 
 interface CaseDashboardProps {
   recent?: Visit[];
@@ -444,7 +445,7 @@ export function CaseDashboardView({ recent, create, openVisit, onResumeVisit, op
   return <section className="dashboard-page">
     <div className="page-heading">
       <div className="page-heading-main">
-        <div><p className="eyebrow">案件工作台</p><h1>工作台</h1></div>
+        <div><p className="eyebrow">案件工作台</p><h1><LiquidMetalTitle text="工作台" variant="page" /></h1></div>
         {latestUndo && <div
           className="undo-toast"
           onMouseOver={() => syncUndoPause('hover', true)}

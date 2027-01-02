@@ -7,11 +7,11 @@ import {
   useRef,
   useState
 } from 'react';
-import type { AppConfiguration, ThemeTransition } from '../../shared/settings';
+import type { AppConfiguration, ThemeTransition, TitleMaterial } from '../../shared/settings';
 
 export type ThemePreference = AppConfiguration['theme'];
 export type EffectiveTheme = 'light' | 'dark';
-export type { ThemeTransition };
+export type { ThemeTransition, TitleMaterial };
 
 export interface ThemeController {
   /** 持久化的用户偏好：跟随系统 / 浅色 / 深色 */
@@ -20,8 +20,11 @@ export interface ThemeController {
   effectiveTheme: EffectiveTheme;
   /** 主题切换动画：水墨扩散（默认）或 Sun / Moon 图标轻切换 */
   transition: ThemeTransition;
+  /** 液态金属标题材质：银色（默认）/ 蓝色 / 琥珀 / 珠光 / 关闭 */
+  titleMaterial: TitleMaterial;
   setPreference(next: ThemePreference): Promise<void>;
   setTransition(next: ThemeTransition): Promise<void>;
+  setTitleMaterial(next: TitleMaterial): Promise<void>;
   toggleTheme(origin?: { x: number; y: number }): Promise<void>;
 }
 
@@ -36,6 +39,10 @@ function isThemePreference(value: unknown): value is ThemePreference {
 
 function isThemeTransition(value: unknown): value is ThemeTransition {
   return value === 'ink' || value === 'icon';
+}
+
+function isTitleMaterial(value: unknown): value is TitleMaterial {
+  return value === 'silver' || value === 'blue' || value === 'amber' || value === 'pearl' || value === 'off';
 }
 
 function darkMediaQuery(): MediaQueryList | undefined {
@@ -68,6 +75,11 @@ function applyTransitionAttribute(transition: ThemeTransition): void {
   document.documentElement.dataset.themeTransition = transition;
 }
 
+function applyTitleMaterialAttribute(material: TitleMaterial): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.titleMaterial = material;
+}
+
 function clearInkVariables(): void {
   if (typeof document === 'undefined') return;
   const style = document.documentElement.style;
@@ -97,9 +109,11 @@ export function useThemeControllerState(): ThemeController {
   const [preference, setPreferenceState] = useState<ThemePreference>('system');
   const [effectiveTheme, setEffectiveThemeState] = useState<EffectiveTheme>(() => resolveEffectiveTheme('system'));
   const [transition, setTransitionState] = useState<ThemeTransition>('ink');
+  const [titleMaterial, setTitleMaterialState] = useState<TitleMaterial>('silver');
   const preferenceRef = useRef<ThemePreference>('system');
   const effectiveRef = useRef<EffectiveTheme>(effectiveTheme);
   const transitionRef = useRef<ThemeTransition>('ink');
+  const titleMaterialRef = useRef<TitleMaterial>('silver');
 
   const commitTheme = useCallback((nextPreference: ThemePreference): EffectiveTheme => {
     const nextEffective = resolveEffectiveTheme(nextPreference);
@@ -117,10 +131,17 @@ export function useThemeControllerState(): ThemeController {
     applyTransitionAttribute(nextTransition);
   }, []);
 
+  const commitTitleMaterial = useCallback((nextMaterial: TitleMaterial): void => {
+    titleMaterialRef.current = nextMaterial;
+    setTitleMaterialState(nextMaterial);
+    applyTitleMaterialAttribute(nextMaterial);
+  }, []);
+
   // 初次挂载：先按系统外观落一个明确主题，再读取已持久化偏好。
   useEffect(() => {
     applyThemeAttribute(resolveEffectiveTheme(preferenceRef.current));
     applyTransitionAttribute(transitionRef.current);
+    applyTitleMaterialAttribute(titleMaterialRef.current);
     let active = true;
     const settingsApi = window.lawyerWorkbench?.settings;
     if (!settingsApi?.get) {
@@ -131,9 +152,10 @@ export function useThemeControllerState(): ThemeController {
       if (!active) return;
       commitTheme(isThemePreference(configuration?.theme) ? configuration.theme : 'system');
       commitTransition(isThemeTransition(configuration?.themeTransition) ? configuration.themeTransition : 'ink');
+      commitTitleMaterial(isTitleMaterial(configuration?.titleMaterial) ? configuration.titleMaterial : 'silver');
     }).catch(() => { if (active) applyThemeAttribute(resolveEffectiveTheme(preferenceRef.current)); });
     return () => { active = false; };
-  }, [commitTheme, commitTransition]);
+  }, [commitTheme, commitTransition, commitTitleMaterial]);
 
   // 偏好为 system 时，跟随操作系统外观变化实时更新生效主题。
   useEffect(() => {
@@ -160,6 +182,12 @@ export function useThemeControllerState(): ThemeController {
     const settingsApi = window.lawyerWorkbench?.settings;
     if (!settingsApi?.update) throw new Error('主题设置接口不可用');
     await settingsApi.update({ themeTransition: next });
+  }, []);
+
+  const persistTitleMaterial = useCallback(async (next: TitleMaterial): Promise<void> => {
+    const settingsApi = window.lawyerWorkbench?.settings;
+    if (!settingsApi?.update) throw new Error('主题设置接口不可用');
+    await settingsApi.update({ titleMaterial: next });
   }, []);
 
   const rollback = useCallback((previousPreference: ThemePreference, previousEffective: EffectiveTheme) => {
@@ -193,6 +221,17 @@ export function useThemeControllerState(): ThemeController {
       throw error;
     }
   }, [commitTransition, persistTransition]);
+
+  const setTitleMaterial = useCallback(async (next: TitleMaterial): Promise<void> => {
+    const previousMaterial = titleMaterialRef.current;
+    commitTitleMaterial(next);
+    try {
+      await persistTitleMaterial(next);
+    } catch (error) {
+      if (titleMaterialRef.current === next) commitTitleMaterial(previousMaterial);
+      throw error;
+    }
+  }, [commitTitleMaterial, persistTitleMaterial]);
 
   const toggleTheme = useCallback(async (origin?: { x: number; y: number }): Promise<void> => {
     const currentEffective = resolveEffectiveTheme(preferenceRef.current);
@@ -249,12 +288,14 @@ export function useThemeControllerState(): ThemeController {
     }
   }, [persistTheme, rollback]);
 
-  return useMemo(() => ({ preference, effectiveTheme, transition, setPreference, setTransition, toggleTheme }), [
+  return useMemo(() => ({ preference, effectiveTheme, transition, titleMaterial, setPreference, setTransition, setTitleMaterial, toggleTheme }), [
     preference,
     effectiveTheme,
     transition,
+    titleMaterial,
     setPreference,
     setTransition,
+    setTitleMaterial,
     toggleTheme
   ]);
 }
